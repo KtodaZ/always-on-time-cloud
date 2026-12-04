@@ -24,7 +24,7 @@ const PREFERENCE_BOOLEANS = new Set([
   "dynamic_color", "apply_accent_to_app", "vibration_enabled", "gradual_volume_enabled",
   "spoken_alarm_include_event_name", "spoken_alarm_include_time_until_event",
   "spoken_alarm_include_location", "spoken_alarm_include_helpful_reminder",
-  "respect_dnd", "override_dnd_for_priority", "ignore_all_day_events",
+  "respect_dnd", "override_dnd_for_priority", "ignore_all_day_events", "calendar_alerts_enabled",
   "auto_detect_meeting_urls", "override_system_volume", "smart_snooze_suggestions",
 ]);
 const PREFERENCE_INTEGERS = new Map([
