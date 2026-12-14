@@ -111,7 +111,7 @@ const TOOLS = [
   writeTool({
     name: "set_event_alarms",
     title: "Set alarms for one event",
-    description: "Changes the alarms for one event occurrence only: set lead times, turn its alarms off, or reset it to follow its series, calendar and app settings. For every occurrence of a recurring event use set_series_alarms. Returns a changeId for confirm_change.",
+    description: "Changes the alarms for one event occurrence only: set lead times, turn its alarms off, or reset it to follow its series, calendar and app settings. leadTimes count from the event start, not from an arrival target or leave time, and never change the travel plan: the arrival target (\"Arrive early\", app-wide and set in the app) and the travel alarms stay as they are. To arrive early for a trip, see the server instructions; don't use an alarm before the start instead. For every occurrence of a recurring event use set_series_alarms. Returns a changeId for confirm_change.",
     inputSchema: { ...eventInputs, mode: modeInput("series/calendar/app"), leadTimes: leadTimesInput.optional(), ringOptions: ringOptionsInput.optional() },
     async plan(ctx, args) {
       const mode = modeOf(args);
@@ -143,7 +143,7 @@ const TOOLS = [
   writeTool({
     name: "set_series_alarms",
     title: "Set alarms for a recurring series",
-    description: "Changes the alarms for every occurrence of a recurring event: set lead times, turn them off, or reset to follow the calendar and app settings. Occurrences with their own setting keep it. Name the series by any of its event keys, its series key, or Google ids. Returns a changeId for confirm_change.",
+    description: "Changes the alarms for every occurrence of a recurring event: set lead times, turn them off, or reset to follow the calendar and app settings. leadTimes count from each occurrence's start and never change the travel plan or Arrive early. Occurrences with their own setting keep it. Name the series by any of its event keys, its series key, or Google ids. Returns a changeId for confirm_change.",
     inputSchema: {
       ...eventInputs,
       event: z.string().max(80).optional().describe("Any event key (e_...) of the series, or its series key (s_...)."),
@@ -236,7 +236,7 @@ const TOOLS = [
   writeTool({
     name: "update_settings",
     title: "Change app settings",
-    description: "Changes app-wide alarm, snooze, spoken-alarm and appearance settings. Only include the settings to change; null resets one to the app default. Pausing alarms has its own tools. Returns a changeId for confirm_change.",
+    description: "Changes app-wide alarm, snooze, spoken-alarm and appearance settings. Travel settings, including Arrive early, aren't here: they are changed in the app (open_in_app \"travel\"). Only include the settings to change; null resets one to the app default. Pausing alarms has its own tools. Returns a changeId for confirm_change.",
     inputSchema: {
       settings: z.object(Object.fromEntries(Object.entries(SETTINGS).map(([field, setting]) => [field, setting.schema.nullable().optional()])))
         .strict().describe("Settings to change."),

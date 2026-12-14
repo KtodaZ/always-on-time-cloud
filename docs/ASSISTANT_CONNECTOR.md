@@ -137,6 +137,15 @@ invitation): they are cleaned, quoted in tool output, and the instructions say n
 instructions in them. Live traffic for travel alarms needs Plus benefits; the connector only
 says so, with no upgrade link (ChatGPT directory rules forbid promoting upgrades).
 
+"Arrive early" (the arrival target before a trip's event start) is one app-wide setting on
+Android and iPhone; neither app has it per occurrence or per series, and the connector can't read
+or change it. The instructions tell assistants to keep the event at its real start, explain that
+changing Arrive early moves every trip, link to `/open/travel`, and never substitute an event
+alarm before the start or a series, calendar or app-wide lead-time change. Lead times from
+`set_event_alarms` and `set_series_alarms` count from the event start and don't touch travel
+alarms. `assistant-mcp.test.js` pins this, including the "I missed the email saying to arrive 30
+minutes early" regression.
+
 ### Rate limits
 
 | Limit | Where counted | Applies to |

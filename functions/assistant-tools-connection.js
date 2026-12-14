@@ -255,7 +255,7 @@ const TOOLS = [
   {
     name: "open_in_app",
     title: "Link to a screen in the app",
-    description: "Returns a link that opens a screen of Always On Time on the user's phone: an event, calendars, settings, permissions, battery guidance, travel, account, or connected assistants. Use it for anything that has to be done on the phone (sounds, voices, permissions). Links only open screens; they never change anything.",
+    description: "Returns a link that opens a screen of Always On Time on the user's phone: an event, calendars, settings, permissions, battery guidance, travel, account, or connected assistants. Use it for anything that has to be done on the phone (sounds, voices, permissions). \"travel\" opens the Getting there settings, including the app-wide Arrive early; \"event\" opens one event, whose trip alarm sheet changes that same app-wide value. Links only open screens; they never change anything.",
     inputSchema: {
       destination: z.enum(DESTINATIONS),
       key: z.string().max(80).optional().describe("Event key for \"event\", calendar key for \"calendar\" (short forms work)."),
