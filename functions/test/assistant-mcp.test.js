@@ -234,6 +234,39 @@ test("initialize carries the setup-first instructions and every tool is listed w
   });
 });
 
+// Regression: "I missed the email saying to arrive 30 minutes early." Assistants offered a new
+// calendar field or a 30-minute event alarm instead of the app's existing Arrive early setting.
+test("instructions explain Arrive early: three times, app-wide scope, and what the connector can't do", () => {
+  const { INSTRUCTIONS, TOOLS } = require("../assistant-tools");
+  const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
+  // The three separate times, and what "arrive early" means.
+  assert.match(INSTRUCTIONS, /the event's start .*the arrival target .*the departure time/s);
+  assert.match(INSTRUCTIONS, /"Arrive 30 minutes early" means an arrival target 30 minutes before the start\. It is not an alarm 30 minutes before the start/);
+  // Scope as both apps implement it, and the connector's limits.
+  assert.match(INSTRUCTIONS, /Arrive early is one app-wide setting that applies to every trip\. There is no Arrive early for one occurrence or one recurring series/);
+  assert.match(INSTRUCTIONS, /can't read or change Arrive early at any scope/);
+  assert.match(INSTRUCTIONS, /moves the leave time of every other trip/);
+  assert.match(INSTRUCTIONS, /open_in_app "travel"/);
+  assert.match(INSTRUCTIONS, /Never change an app-wide, calendar or series setting to satisfy a one-event request/);
+  assert.match(INSTRUCTIONS, /Don't offer an event alarm 30 minutes before the start, or a new calendar field, as the fix/);
+  assert.match(INSTRUCTIONS, /I missed the email saying to arrive 30 minutes early/);
+  // Booking emails and advice-only requests.
+  assert.match(INSTRUCTIONS, /Always On Time doesn't read email/);
+  assert.match(INSTRUCTIONS, /email connector the user has authorized/);
+  assert.match(INSTRUCTIONS, /When the user only asks for advice, suggest a change and wait/);
+  // The train example: event stays at 6:00, leave time counts back from 5:30.
+  assert.match(INSTRUCTIONS, /Keep the event at 6:00 PM\. The arrival target is 5:30 PM, so the time to leave is 5:30 PM minus the trip/);
+  // Lead times are relative to the start and leave travel alone.
+  assert.match(byName.set_event_alarms.description, /leadTimes count from the event start/);
+  assert.match(byName.set_event_alarms.description, /never change the travel plan/);
+  assert.match(byName.set_series_alarms.description, /never change the travel plan or Arrive early/);
+  assert.match(byName.update_settings.description, /Arrive early, aren't here/);
+  assert.match(byName.open_in_app.description, /"travel" opens the Getting there settings, including the app-wide Arrive early/);
+  // Documentation only: no travel tool or Arrive early setting was added.
+  assert.equal(TOOLS.some((tool) => /travel|arriv/i.test(tool.name)), false);
+  assert.equal(Object.keys(require("../assistant-settings").SETTINGS).some((key) => /arriv|travel/i.test(key)), false);
+});
+
 test("status before a phone connects explains how to finish connecting", async () => {
   const { handler, token } = setup({ phone: false });
   await withServer(handler, async ({ call }) => {

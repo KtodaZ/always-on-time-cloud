@@ -288,7 +288,7 @@ const TOOLS = [
   {
     name: "explain_alarm",
     title: "Explain an event's alarms",
-    description: "Explains when an event's alarms ring and which setting decides each one (this occurrence, its recurring series, its calendar, the app default, or a travel plan), or why it has none. Name the event by key or by Google Calendar ids.",
+    description: "Explains when an event's alarms ring and which setting decides each one (this occurrence, its recurring series, its calendar, the app default, or a travel plan), or why it has none. Travel alarms are shown by ring time and minutes before leaving; the arrival target (Arrive early) and trip length aren't shared. Name the event by key or by Google Calendar ids.",
     inputSchema: eventInputs,
     annotations: READ,
     scope: "read",
@@ -379,7 +379,7 @@ const TOOLS = [
   {
     name: "get_settings",
     title: "App settings",
-    description: "The app-wide alarm, snooze, spoken-alarm and appearance settings synced to the user's account. Settings not listed use the app's default. Sounds and voices are chosen on the phone (open_in_app \"settings/sounds\").",
+    description: "The app-wide alarm, snooze, spoken-alarm and appearance settings synced to the user's account. Settings not listed use the app's default. Sounds and voices are chosen on the phone (open_in_app \"settings/sounds\"). Travel settings, including the app-wide Arrive early, aren't shared here (open_in_app \"travel\").",
     inputSchema: {},
     annotations: READ,
     scope: "read",
