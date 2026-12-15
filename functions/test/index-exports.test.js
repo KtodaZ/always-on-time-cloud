@@ -16,7 +16,11 @@ test("index exports the feedback trigger unchanged alongside the other functions
     "deleteOrphanFeedbackUploads",
     "deleteSyncedAccount",
     "listAssistantConnections",
+    "outlookNotify",
+    "outlookRegister",
+    "outlookUnregister",
     "pruneAssistantConnections",
+    "pruneOutlookSubscriptions",
     "pruneSyncedHistory",
     "publishFeedbackNotification",
     "resumeAccountDeletions",
@@ -90,6 +94,19 @@ test("index exports the feedback trigger unchanged alongside the other functions
     assert.ok(functions[name].__endpoint.scheduleTrigger, name);
     assert.equal(functions[name].__endpoint.secretEnvironmentVariables, undefined, name);
   }
+  // Outlook: App Check callables, a public Graph webhook and a scheduled cleanup, none with secrets.
+  for (const name of ["outlookRegister", "outlookUnregister"]) {
+    const endpoint = functions[name].__endpoint;
+    assert.deepEqual(endpoint.region, ["us-central1"], name);
+    assert.ok(endpoint.callableTrigger, name);
+    assert.equal(endpoint.secretEnvironmentVariables, undefined, name);
+  }
+  const notify = functions.outlookNotify.__endpoint;
+  assert.deepEqual(notify.region, ["us-central1"]);
+  assert.deepEqual(notify.httpsTrigger, { invoker: ["public"] });
+  assert.equal(notify.secretEnvironmentVariables, undefined);
+  assert.equal(functions.pruneOutlookSubscriptions.__endpoint.scheduleTrigger.schedule, "every 6 hours");
+
   // Deleting a large account can take minutes; a stopped deletion is resumed.
   assert.equal(functions.deleteSyncedAccount.__endpoint.timeoutSeconds, 540);
 });

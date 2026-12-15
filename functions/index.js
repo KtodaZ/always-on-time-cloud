@@ -13,6 +13,7 @@ Object.assign(exports, require("./storage-limits-functions"));
 Object.assign(exports, require("./feedback-log-scrub-functions"));
 Object.assign(exports, require("./travel-route-functions"));
 Object.assign(exports, require("./assistant-functions"));
+Object.assign(exports, require("./outlook-graph-functions"));
 
 // A Discord webhook URL can post to the developer's private channel but not read it. It is still a
 // secret so nobody else can post alerts.

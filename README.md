@@ -38,11 +38,12 @@ it ([details](docs/DEPLOYING.md#ios-relay-cloudflare-worker)).
 | Feedback | [`functions/index.js`](functions/index.js), [`feedback-notification.js`](functions/feedback-notification.js), [`storage.rules`](storage.rules) | Feedback text, contact email, optional screenshots and an optional redacted diagnostics file. The contact email is never included in the developer notification. Uploads no feedback references are deleted after a day. |
 | iOS calendar refresh relay | [`workers/ios-relay/`](workers/ios-relay/src/index.ts) (Cloudflare Worker), [protocol](docs/IOS_PUSH_PROTOCOL.md) | APNs token, hashed install secret, freshness settings (EventKit polling on or off, active hours, time zone, alarm ring length), hashed alarm and subscription IDs with times, when the phone's upcoming-alarm notice goes stale (its meeting's start), push bookkeeping. Stored in Cloudflare Durable Objects. Never OAuth tokens, event titles, calendar IDs or meeting links. |
 | AI assistant connector (optional) | [`functions/assistant-*.js`](functions/assistant-functions.js), [`account-web/connect/`](account-web/connect/index.html), [docs](docs/ASSISTANT_CONNECTOR.md) | Only after the user connects Claude or ChatGPT: a snapshot of upcoming event titles, times, calendar names and alarms shared by the phone, a 30-day log of the assistant's changes, and hashed OAuth tokens. Deleted when the last assistant disconnects. |
+| Outlook push updates (Android) | [`functions/outlook-graph*.js`](functions/outlook-graph.js), [docs](docs/OUTLOOK_GRAPH_SYNC.md) | Only for Outlook calendars the phone follows: a SHA-256 hash of a random per-subscription secret, the Microsoft Graph subscription ID, the phone's FCM token and the expiry. Deleted on unregister, on a rejected token, or after expiry. Never Microsoft tokens or calendar data. |
 | Account pages | [`account-web/`](account-web/) | The account deletion page, the assistant consent page, the App Link and Universal Link fallback and their association files, served at `https://alwaysontime.zombit.io`. The [privacy policy](https://zombit.io/always-on-time/privacy/) is published on the Zombit Studios website. |
 
 More detail: [assistant connector](docs/ASSISTANT_CONNECTOR.md) and its
 [protocol](docs/ASSISTANT_PROTOCOL.md), [feedback](docs/FEEDBACK.md), [travel routes](docs/TRAVEL_ROUTES.md),
-[iOS relay protocol](docs/IOS_PUSH_PROTOCOL.md), [privacy policy](docs/PRIVACY_POLICY.md),
+[iOS relay protocol](docs/IOS_PUSH_PROTOCOL.md), [Outlook push updates](docs/OUTLOOK_GRAPH_SYNC.md), [privacy policy](docs/PRIVACY_POLICY.md),
 [deploying](docs/DEPLOYING.md).
 
 ## Tests
