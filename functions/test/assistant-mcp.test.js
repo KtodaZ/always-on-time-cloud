@@ -281,6 +281,193 @@ test("status before a phone connects explains how to finish connecting", async (
   });
 });
 
+test("a phone that left the account is reported as signed out, with how to reconnect", async () => {
+  // The assistant was connected with one account; the phone later signed in with another. Its
+  // device document is gone but its last snapshot stays behind.
+  const { db, handler, token, messaging } = setup();
+  db.documents.delete("accounts/alice/assistantDevices/11111111-1111-4111-8111-111111111111");
+  const snapshotPath = "accounts/alice/assistantSnapshots/11111111-1111-4111-8111-111111111111";
+  db.documents.set(snapshotPath, { ...db.documents.get(snapshotPath), publishedAt: new Date(T0 - 19 * 24 * HOUR) });
+  await withServer(handler, async ({ call }) => {
+    const status = await call(token, "get_status");
+    assert.match(status.text, /No phone is signed in to this account now\. The last copy of the alarms came from Pixel 9 19 days ago/);
+    assert.match(status.text, /Settings > Account & sync.*\/open\/account.*\(al…@example\.com\)/);
+    assert.match(status.text, /^Connected as Claude to the Always On Time account al…@example\.com\./);
+    assert.doesNotMatch(status.text, /alex@example\.com/, "the account is shown masked");
+    assert.doesNotMatch(status.text, /gets changes on its next sync|Setup is not confirmed/);
+    assert.equal(status.structuredContent.phoneSignedIn, false);
+    assert.equal(status.structuredContent.phones[0].signedIn, false);
+    assert.equal(status.structuredContent.phones[0].canReceiveMessages, false);
+
+    const upcoming = await call(token, "list_upcoming_alarms", { to: "2026-10-18" });
+    assert.match(upcoming.text, /from Pixel 9 \(19 days ago\), which is no longer signed in to this account: this is an old copy/);
+
+    const test = await call(token, "test_connection", { waitSeconds: 1 });
+    assert.equal(test.structuredContent.outcome, "noDevices");
+    assert.equal(test.structuredContent.phoneSignedOut, true);
+    const refresh = await call(token, "refresh", { waitSeconds: 1 });
+    assert.equal(refresh.structuredContent.phoneSignedOut, true);
+    const pause = await call(token, "pause_alarms", { indefinitely: true });
+    assert.equal(pause.isError, true, "a write is refused while no phone is signed in");
+    assert.equal(pause.structuredContent.connection.state, "signedOut");
+    assert.equal(messaging.sent.length, 0, "nothing is pushed to a phone that left");
+  });
+});
+
+test("a phone that is still signed in keeps the usual status", async () => {
+  const { handler, token } = setup();
+  await withServer(handler, async ({ call }) => {
+    const status = await call(token, "get_status");
+    assert.equal(status.structuredContent.phoneSignedIn, true);
+    assert.equal(status.structuredContent.phones[0].signedIn, true);
+    assert.doesNotMatch(status.text, /No phone is signed in/);
+  });
+});
+
+test("a change for an account no phone is signed in to is refused until the user agrees", async () => {
+  const { db, handler, token } = setup();
+  db.documents.delete("accounts/alice/assistantDevices/11111111-1111-4111-8111-111111111111");
+  const args = { googleCalendarId: "alex@example.com", googleEventId: "7rcurring0example_20261016T150000Z", leadTimes: [30] };
+  await withServer(handler, async ({ call }) => {
+    const refused = await call(token, "set_event_alarms", args);
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /^Not saved\. No phone is signed in to this Always On Time account now .*different account.*confirmedWithoutPhone: true/);
+    assert.equal(refused.structuredContent.saved, false);
+    assert.equal(refused.structuredContent.connection.state, "signedOut");
+    assert.equal(db.documents.get(`accounts/alice/values/${STANDUP}`), undefined, "nothing was written");
+
+    const changed = await call(token, "set_event_alarms", { ...args, confirmedWithoutPhone: true });
+    assert.equal(changed.isError, undefined, changed.text);
+    assert.match(changed.text, /Saved as change ch_\S+ Saved to this account only\. No phone is signed in to this account now.* Not applied on a phone yet\./);
+    assert.equal(changed.structuredContent.delivery, "pending");
+    assert.equal(changed.structuredContent.appliedOnPhone, false);
+    assert.ok(db.documents.get(`accounts/alice/values/${STANDUP}`));
+  });
+});
+
+const PHONE_PATH = "accounts/alice/assistantDevices/11111111-1111-4111-8111-111111111111";
+const SNAPSHOT_PATH = "accounts/alice/assistantSnapshots/11111111-1111-4111-8111-111111111111";
+const ageSnapshot = (db, ms) => db.documents.set(SNAPSHOT_PATH, { ...db.documents.get(SNAPSHOT_PATH), publishedAt: new Date(T0 - ms) });
+
+test("get_status checks a phone whose copy is old instead of trusting a confirmed setup", async () => {
+  const { db, handler, token, messaging } = setup();
+  db.documents.set("oauthGrants/g1", { ...db.documents.get("oauthGrants/g1"), setupConfirmedAt: new Date(T0 - 19 * 24 * HOUR) });
+  ageSnapshot(db, 2 * HOUR);
+  await withServer(handler, async ({ call }) => {
+    const status = await call(token, "get_status");
+    assert.equal(messaging.sent.at(-1).data.type, "publish", "an old copy is checked with the phone");
+    assert.match(status.text, /Setup confirmed .*\(a past check; the health line says whether the phone answers now\)/);
+    assert.match(status.text, /Health: working\. The phone answered just now\./);
+    assert.match(status.text, /Phone: Pixel 9 \(Android; app 5\.2\.0; id 11111111; can receive changes instantly; last shared alarms just now\)/);
+    assert.deepEqual(
+      [status.structuredContent.connection.state, status.structuredContent.connection.phoneAnswered, status.structuredContent.connection.probedNow],
+      ["healthy", true, true],
+    );
+    assert.equal(status.structuredContent.connection.authenticated, true);
+    assert.ok(status.structuredContent.connection.setupConfirmedAt);
+  });
+});
+
+test("a fresh copy needs no probe", async () => {
+  const { handler, token, messaging } = setup();
+  await withServer(handler, async ({ call }) => {
+    const status = await call(token, "get_status");
+    assert.match(status.text, /Health: working\. The phone's copy is current\./);
+    assert.equal(messaging.sent.length, 0);
+  });
+});
+
+test("a phone that doesn't answer is unhealthy: status says so, reads are flagged, writes are refused", async () => {
+  const { db, handler, token, phoneState } = setup();
+  db.documents.set("oauthGrants/g1", { ...db.documents.get("oauthGrants/g1"), setupConfirmedAt: new Date(T0 - 19 * 24 * HOUR) });
+  ageSnapshot(db, 19 * 24 * HOUR);
+  phoneState.answers = false;
+  await withServer(handler, async ({ call }) => {
+    const status = await call(token, "get_status");
+    assert.equal(status.structuredContent.connection.state, "unresponsive");
+    assert.equal(status.structuredContent.connection.phoneAnswered, false);
+    assert.match(status.text, /Health: not confirmed\. The connector is signed in, but the phone didn't answer; its last copy is from 19 days ago\..*different account.*Don't present the alarms, rules, history or pause state below as current/);
+    assert.match(status.text, /Settings > Account & sync shows al…@example\.com/);
+    assert.doesNotMatch(status.text, /Health: working/);
+    assert.ok(db.documents.get("oauthGrants/g1").lastProbe, "the failed probe is remembered");
+
+    // Reads don't probe again, but carry the failed check.
+    const rules = await call(token, "list_rules");
+    assert.match(rules.text, /^Sync check: The connector is signed in, but the phone didn't answer.*empty rules, history or alarms don't mean none exist there/);
+    assert.equal(rules.structuredContent.connection.state, "unresponsive");
+    const history = await call(token, "get_alarm_history");
+    assert.match(history.text, /^Sync check:/);
+
+    const refused = await call(token, "resume_alarms");
+    assert.equal(refused.isError, true);
+    assert.match(refused.text, /^Not saved\. The connector is signed in, but the phone didn't answer/);
+
+    // The phone comes back: the next write checks it again and goes through.
+    phoneState.answers = true;
+    const resumed = await call(token, "resume_alarms");
+    assert.equal(resumed.isError, undefined, resumed.text);
+    assert.equal(resumed.structuredContent.appliedOnPhone, true);
+    assert.doesNotMatch((await call(token, "list_rules")).text, /Sync check/);
+  });
+});
+
+test("a change the phone receives but hasn't applied is reported as pending, never as done", async () => {
+  const { handler, token, phoneState } = setup();
+  phoneState.applies = false;
+  await withServer(handler, async ({ call }) => {
+    const changed = await call(token, "set_event_alarms", { event: STANDUP, leadTimes: [15] });
+    assert.equal(changed.isError, undefined, changed.text);
+    assert.equal(changed.structuredContent.delivery, "pending");
+    assert.equal(changed.structuredContent.appliedOnPhone, false);
+    assert.match(changed.text, /Sent to Pixel 9\. It can be reversed with undo\. Not applied on the phone yet: don't tell the user it's done on the phone\..*Call confirm_change with this changeId to check again\./);
+    assert.doesNotMatch(changed.text, /Confirmed on/);
+  });
+});
+
+test("an applied change is confirmed in the same result", async () => {
+  const { handler, token } = setup();
+  await withServer(handler, async ({ call }) => {
+    const changed = await call(token, "set_event_alarms", { event: STANDUP, leadTimes: [15] });
+    assert.equal(changed.structuredContent.delivery, "confirmed");
+    assert.equal(changed.structuredContent.appliedOnPhone, true);
+    assert.match(changed.text, /Sent to Pixel 9\. It can be reversed with undo\. Confirmed on Pixel 9\./);
+    assert.doesNotMatch(changed.text, /call confirm_change/);
+  });
+});
+
+test("reconnecting the phone's account turns a signed-out connection healthy again", async () => {
+  const { db, handler, token } = setup();
+  const device = db.documents.get(PHONE_PATH);
+  db.documents.delete(PHONE_PATH);
+  ageSnapshot(db, 19 * 24 * HOUR);
+  await withServer(handler, async ({ call }) => {
+    assert.equal((await call(token, "get_status")).structuredContent.connection.state, "signedOut");
+    assert.match((await call(token, "list_rules")).text, /^Sync check: No phone is signed in to this Always On Time account now/);
+    // The phone signs in to this account and registers again with a newer app.
+    db.documents.set(PHONE_PATH, { ...device, appVersion: "5.3.0", updatedAt: new Date(T0) });
+    const status = await call(token, "get_status");
+    assert.equal(status.structuredContent.connection.state, "healthy");
+    assert.match(status.text, /app 5\.3\.0/);
+    const changed = await call(token, "set_event_alarms", { event: STANDUP, leadTimes: [15] });
+    assert.equal(changed.structuredContent.appliedOnPhone, true);
+  });
+});
+
+test("get_status reports the connector's version, tool schema and build apart from the app version", async () => {
+  const { handler, token } = setup();
+  const { serverInfo, SERVER_VERSION, buildId } = require("../assistant-server-info");
+  await withServer(handler, async ({ call }) => {
+    const status = await call(token, "get_status");
+    const { server } = status.structuredContent;
+    assert.equal(server.version, SERVER_VERSION);
+    assert.match(server.toolSchemaVersion, /^[0-9a-f]{12}$/);
+    assert.equal(server.build, buildId());
+    assert.deepEqual(server, serverInfo());
+    assert.match(status.text, new RegExp(`Connector: server ${SERVER_VERSION}, tools ${server.toolSchemaVersion}, build ${server.build}\\.`));
+    assert.equal(status.structuredContent.phones[0].appVersion, "5.2.0");
+  });
+});
+
 test("setup test pings the phone, waits for its answer and confirms the connection", async () => {
   const { db, handler, token, messaging, phoneState } = setup();
   await withServer(handler, async ({ call }) => {
@@ -690,7 +877,11 @@ test("tokens only reach their own account, and read-only connections cannot chan
   await withServer(handler, async ({ call }) => {
     const bob = await call(BOB, "list_upcoming_alarms");
     assert.equal(bob.structuredContent.needsPhone, true, "Bob's token never sees Alice's snapshot");
-    await call(BOB, "update_settings", { settings: { alarmVolume: 10 } });
+    // Bob has no phone, so his change is only saved once he agreed to that.
+    const refused = await call(BOB, "update_settings", { settings: { alarmVolume: 10 } });
+    assert.equal(refused.isError, true);
+    assert.equal(db.documents.get("accounts/bob/values/p_alarm_volume"), undefined);
+    await call(BOB, "update_settings", { settings: { alarmVolume: 10 }, confirmedWithoutPhone: true });
     assert.equal(db.documents.get("accounts/alice/values/p_alarm_volume"), undefined);
     assert.equal(db.documents.get("accounts/bob/values/p_alarm_volume").payload, "10");
     const alice = await call(token, "resume_alarms");
@@ -739,9 +930,9 @@ test("every tool call logs one line with its ids, and never titles, arguments or
     const [find, set, confirm, undo, ping, refresh, refused] = lines;
     assert.equal(find.outcome, "ok");
     assert.deepEqual(
-      { outcome: set.outcome, changeId: set.changeId, recordIds: set.recordIds, status: set.status, push: set.push },
+      { outcome: set.outcome, changeId: set.changeId, recordIds: set.recordIds, status: set.status, delivery: set.delivery, push: set.push },
       {
-        outcome: "ok", changeId, recordIds: [STANDUP], status: "changed",
+        outcome: "ok", changeId, recordIds: [STANDUP], status: "changed", delivery: "confirmed",
         push: { type: "sync", devices: [{ deviceId: "11111111-1111-4111-8111-111111111111", result: "sent" }] },
       },
     );

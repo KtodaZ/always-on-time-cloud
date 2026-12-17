@@ -20,7 +20,7 @@ const {
   ToolError, formatTime, parseTime, quoted, resolveCalendar, resolveEvent,
 } = require("./assistant-snapshot");
 const {
-  accountEmails, applyChange, hasCapability, latestSnapshot, noPhone, phonesWithoutSkipKeywords, trace,
+  accountEmails, applyChange, hasCapability, latestSnapshot, noPhoneNow, phonesWithoutSkipKeywords, trace,
 } = require("./assistant-tool-context");
 const { eventInputs } = require("./assistant-tools-read");
 
@@ -287,7 +287,7 @@ const TOOLS = [
     },
     async plan(ctx, args) {
       const devices = await readDevices(ctx.db, ctx.uid);
-      if (!devices.length) return { result: noPhone(ctx) };
+      if (!devices.length) return { result: await noPhoneNow(ctx) };
       if (!hasCapability(devices, "pause")) {
         throw new ToolError("The app on the user's phone can't be paused remotely yet. They can update Always On Time, or pause it in the app.");
       }

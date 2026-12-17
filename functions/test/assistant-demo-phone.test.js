@@ -272,7 +272,7 @@ test("every tool works for the demo account: setup test, a change confirmed by t
   };
   try {
     const status = await call("get_status");
-    assert.match(status.text, /Phone: Pixel 9 \(demo\) \(Android; can receive changes instantly; last shared alarms just now\)/);
+    assert.match(status.text, /Phone: Pixel 9 \(demo\) \(Android; id [\w-]{8}; can receive changes instantly; last shared alarms just now\)/);
     assert.equal(status.structuredContent.plus, true);
     const tested = await call("test_connection", { waitSeconds: 5 });
     assert.deepEqual([tested.structuredContent.outcome, tested.structuredContent.received], ["received", [DEMO_DEVICE_NAME]]);

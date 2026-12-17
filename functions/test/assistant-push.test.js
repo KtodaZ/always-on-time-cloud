@@ -206,14 +206,19 @@ test("without a configured APNs transport iPhones fail as apns:unconfigured and 
 });
 
 function toolContext(env, clientName = "Claude") {
+  // Waiting moves the clock on, as real time does, so a phone that never answers times out.
+  let waited = 0;
   return createToolContext({
     db: env.db,
     uid: "alice",
     grant: { grantId: "g1", clientName, assistant: "claude", scopes: ["alarms.read", "alarms.write"], setupConfirmedAt: null },
     logId: "log_alice",
     origin: "https://alwaysontime.zombit.io",
-    now: () => env.db.now(),
-    sleep: env.sleep ?? (async () => {}),
+    now: () => env.db.now() + waited,
+    sleep: async (ms) => {
+      waited += ms;
+      if (env.sleep) await env.sleep(ms);
+    },
     messaging: env.messaging,
     apns: env.apns,
     logger: env.logger,

@@ -16,7 +16,7 @@ const FIELDS = [
   "logId", "grantId", "clientId", "client", "assistant", "tool", "outcome", "reason", "durationMs",
   "changeId", "undoneChangeId", "requestId", "pingId", "recordIds", "push", "deviceId", "type",
   "errorName", "errorCode", "errorMessage", "kind", "scopes", "remaining", "connections",
-  "replacedGrantIds", "revokedGrantId", "revoked", "count", "path", "status",
+  "replacedGrantIds", "revokedGrantId", "revoked", "count", "path", "status", "delivery",
 ];
 const ALLOWED = new Set(FIELDS);
 const MAX_STRING = 200;
