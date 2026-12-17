@@ -79,6 +79,8 @@ test(
           payload: JSON.stringify(payload),
           schemaVersion: 1,
         });
+      // The phone is signed in to the account; without it, writes are refused (assistant-health.js).
+      await refs.devices(db, uid).doc("phone").set({ platform: "android", deviceName: "Test phone", updatedAt: new Date(now) });
       const p = await call("preview_rule", args);
       assert.equal(p.data.silencedCount, 1);
       assert.equal((await refs.values(db, uid).get()).size, 0);
@@ -202,8 +204,10 @@ test(
         logger: {},
       });
       await assert.rejects(
+        // Past the phone check (that account has none), so the preview's account binding is what refuses it.
         TOOLS.find((t) => t.name === "apply_rule").handler(other, {
           previewId: p6.data.previewId,
+          confirmedWithoutPhone: true,
         }),
         /missing/,
       );

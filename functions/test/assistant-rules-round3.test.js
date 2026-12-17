@@ -253,6 +253,8 @@ function setup(extraEvents = []) {
   };
   db.documents.set("accounts/alice", { active: true, schemaVersion: 1 });
   db.documents.set("accounts/alice/assistantSnapshots/phone", { publishedAt: new Date(now), payload: JSON.stringify(payload), schemaVersion: 1 });
+  // The phone is signed in to the account; without it, writes are refused (assistant-health.js).
+  db.documents.set("accounts/alice/assistantDevices/phone", { platform: "android", deviceName: "Test phone", updatedAt: new Date(now) });
   const call = (name, args = {}) => TOOLS.find((t) => t.name === name).handler(ctx, args);
   return { db, call, ctx };
 }

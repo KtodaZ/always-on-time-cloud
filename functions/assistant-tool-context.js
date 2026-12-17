@@ -14,9 +14,11 @@ const { deliveryFields, errorFields, logEvent } = require("./assistant-log");
 const { canReceive, deviceName, sendToDevices } = require("./assistant-push");
 const { RecordError } = require("./assistant-records");
 const { changeAlert } = require("./assistant-settings");
-const { ToolError, appLink, normalizeSnapshot } = require("./assistant-snapshot");
+const { ToolError, appLink, normalizeSnapshot, relativeAge } = require("./assistant-snapshot");
 
 const POLL_MS = 1500;
+/** Ends a change's delivery note until the phone confirms it; MCP writes replace it with the outcome. */
+const CONFIRM_LATER = "; call confirm_change with this changeId to check the phone applied it.";
 
 /**
  * `deps`: db, uid, grant ({grantId, logId, clientName, assistant, scopes, setupConfirmedAt}), logId
@@ -83,8 +85,29 @@ const usable = (snapshot) => (snapshot && snapshot.payload && snapshot.published
 
 /** The newest snapshot, normalized, or null (none, or its payload can't be read). Only that snapshot is read. */
 async function latestSnapshot(ctx) {
-  return usable(await readLatestSnapshot(ctx.db, ctx.uid));
+  return cached(ctx, "latest", async () => {
+    const snapshot = usable(await readLatestSnapshot(ctx.db, ctx.uid));
+    if (!snapshot) return null;
+    // A phone deletes its device document when it signs out or its account stops being connected,
+    // and the server deletes it when its push token dies. Its snapshot can outlive it (offline at
+    // sign-out, an account switch). With no phone left on the account, that copy is old and
+    // nothing sent here reaches a phone.
+    return { ...snapshot, signedOut: (await currentDevices(ctx)).length === 0 };
+  });
 }
+
+/**
+ * Reads shared by the checks around one tool call (assistant-tools.js resets ctx.cache per call),
+ * so the safeguards don't read the devices or the latest snapshot a second time.
+ */
+function cached(ctx, key, load) {
+  ctx.cache ??= {};
+  if (!(key in ctx.cache)) ctx.cache[key] = load();
+  return ctx.cache[key];
+}
+
+/** The account's phones (readDevices), once per tool call. */
+const currentDevices = (ctx) => cached(ctx, "devices", () => readDevices(ctx.db, ctx.uid));
 
 /** One phone's snapshot, normalized, or null. */
 async function deviceSnapshot(ctx, deviceId) {
@@ -97,6 +120,42 @@ function noPhone(ctx) {
     `No phone has shared its alarms yet. Ask the user to open Always On Time on their phone, signed in with the same account; it finishes connecting automatically. Then try again. Link: ${link}`,
     { needsPhone: true, links: { assistants: link } },
   );
+}
+
+/** "sz…@gmail.com": enough for the user to recognize their account, not the whole address. */
+function maskEmail(email) {
+  if (typeof email !== "string") return null;
+  const at = email.lastIndexOf("@");
+  if (at < 1) return null;
+  return `${email.slice(0, at > 2 ? 2 : 1)}…${email.slice(at)}`;
+}
+
+/**
+ * What to tell the user when no phone is signed in to this account but one used to be: an old
+ * snapshot is left from a phone that signed out or switched accounts. The usual cause is that the
+ * assistant was connected with a different account than the one the phone uses.
+ */
+async function phoneSignedOutHelp(ctx, snapshot) {
+  const account = appLink(ctx.origin, "account");
+  const label = maskEmail((await accountEmails(ctx))[0]);
+  const thisAccount = label ? `the account this assistant is connected to (${label})` : "the account this assistant is connected to";
+  const text = `No phone is signed in to this account now. The last copy of the alarms came from ${snapshot.device} ${relativeAge(snapshot.builtAt, ctx.now())}; ` +
+    "since then that phone signed out of Always On Time, switched to a different account, or was reinstalled, so that copy is not current and changes made here won't reach a phone until one connects to this account. " +
+    "Tell the user the connector itself works but isn't linked to the account on their phone, and how to fix it: on the phone, open Always On Time, " +
+    `Settings > Account & sync, and check which account it uses (${account}). Then either sign in there with ${thisAccount}, ` +
+    "or remove this connection in the assistant's connector settings and connect again, signing in with the phone's account. " +
+    "Anything already changed here (rules, alarm changes) stays with this account; after switching, make it again on the phone's account.";
+  return { text, data: { needsPhone: true, phoneSignedOut: true, lastPhone: snapshot.device, lastSharedMillis: snapshot.builtAt, links: { account } } };
+}
+
+/** noPhone, or the signed-out explanation when an old copy from a phone that left is all there is. */
+async function noPhoneNow(ctx) {
+  const snapshot = await latestSnapshot(ctx);
+  if (snapshot?.signedOut) {
+    const help = await phoneSignedOutHelp(ctx, snapshot);
+    return result(help.text, help.data);
+  }
+  return noPhone(ctx);
 }
 
 async function requireSnapshot(ctx) {
@@ -185,8 +244,13 @@ async function applyChange(ctx, { recordIds, build, tool, summary, afterWrite, a
     // iPhones show a change that could stop alarms with Undo, naming the assistant that made it.
     const sent = await push(ctx, "sync", { changeId }, devices, alert ? { alert, assistant: ctx.grant.clientName, ...(ruleAlert ? {ruleAlert} : {}) } : {});
     sentTo = sent.sent.map(deviceName);
-    if (sent.sent.length) delivery = `Sent to ${names(sent.sent)}; call confirm_change with this changeId to check the phone applied it.`;
-    else if (!devices.length) delivery = "No phone is connected yet; the change applies when Always On Time next syncs on the user's phone.";
+    if (sent.sent.length) delivery = `Sent to ${names(sent.sent)}${CONFIRM_LATER}`;
+    else if (!devices.length) {
+      const last = await latestSnapshot(ctx);
+      delivery = last?.signedOut
+        ? `Saved to this account only. ${(await phoneSignedOutHelp(ctx, last)).text}`
+        : "No phone is connected yet; the change applies when Always On Time next syncs on the user's phone.";
+    }
     else delivery = "The phone couldn't be reached right now; it applies the change the next time Always On Time syncs (opening the app does it).";
   } catch (error) {
     logEvent(ctx.logger, "warn", "push.after_commit_failed", { logId: ctx.logId, changeId, type: "sync", ...errorFields(error) });
@@ -199,6 +263,7 @@ async function applyChange(ctx, { recordIds, build, tool, summary, afterWrite, a
 }
 
 module.exports = {
+  CONFIRM_LATER,
   accountEmails,
   applyChange,
   canMessage,
@@ -206,10 +271,14 @@ module.exports = {
   hasCapability,
   hasPlus,
   deviceSnapshot,
+  currentDevices,
   latestSnapshot,
+  maskEmail,
   phonesWithoutSkipKeywords,
   names,
   noPhone,
+  noPhoneNow,
+  phoneSignedOutHelp,
   prepareContext,
   push,
   requireSnapshot,

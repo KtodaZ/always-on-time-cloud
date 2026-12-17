@@ -623,6 +623,9 @@ async function verifyAccessToken(db, token, { now = Date.now(), onReject = () =>
     lastUsedAt: toMillis(grant.lastUsedAt),
     lastActiveDay: grant.lastActiveDay ?? null,
     lastActiveWeek: grant.lastActiveWeek ?? null,
+    // This connection's last check of the phone (assistant-health.js): { at, answered }.
+    lastProbe: grant.lastProbe && typeof grant.lastProbe === "object"
+      ? { at: toMillis(grant.lastProbe.at), answered: grant.lastProbe.answered === true } : null,
   };
 }
 

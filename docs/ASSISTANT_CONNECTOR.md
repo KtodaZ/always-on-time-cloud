@@ -108,7 +108,7 @@ parameter (RFC 9207).
 | `list_rules` | Rule sentences, enabled state and creator |
 | `preview_rule` | Preview create/edit/delete/enable/disable against the latest snapshot; expires in 15 minutes |
 | `apply_rule` | Apply an approved preview once, with activity, confirmation and undo |
-| `get_status` | Connected phones, snapshot age, pause state, capabilities, whether setup is confirmed |
+| `get_status` | The account (masked email), phones signed in to it, whether one answers now (a copy older than 10 minutes is probed), snapshot age, pause state, capabilities, whether setup was ever confirmed, and the connector's version |
 | `list_upcoming_alarms` | Alarms that will ring in a time range (default next 24 h), in ring order |
 | `find_events` | Searches event titles in the phone's window; without a query, lists every event in a range (default 7 days) with length and rings |
 | `explain_alarm` | Why an event rings when it does (occurrence, series, calendar, app default or travel) |
@@ -125,6 +125,29 @@ parameter (RFC 9207).
 | `test_connection` | Setup check: sends a test notification to each phone and reports which received it |
 | `refresh` | Asks the phones for a fresh snapshot and waits for it |
 | `open_in_app` | A link that opens a screen of the app (sounds, permissions and so on) |
+
+### Connection health
+
+`assistant-health.js` gives one answer to "is a phone on this account, current and answering?":
+`healthy`, `stale` (old copy, not checked), `unresponsive` (a publish request got no answer),
+`noPhone` (no phone ever registered) or `signedOut` (only a snapshot is left from a phone whose
+device document is gone: it signed out, or signed in with another account). Checks happen on the
+server, not only in the instructions (`assistant-tools.js`):
+
+- `get_status` probes a phone whose copy is older than 10 minutes and reports authentication, the
+  past setup confirmation, the phone answering and snapshot age separately, with the steps to fix
+  an unhealthy state, including that the assistant may be connected to another account.
+- Writes (all but `undo`) run the same check first and are refused while the state is `signedOut`,
+  `noPhone` or `unresponsive`, unless the assistant passes `confirmedWithoutPhone: true` after the
+  user agreed. After a write the server waits up to 8 s for the phone to apply it and reports
+  `delivery` (`confirmed`, `partial`, `pending`, `needs_update`) and `appliedOnPhone`.
+- Reads that can mislead when empty (rules, history, alarms, events, calendars, settings, rule
+  previews) get a "Sync check" line when the phone isn't answering or hasn't shared for a day.
+  They don't probe; a connection's last probe is kept on its grant (`lastProbe`) for an hour.
+- `get_status` also reports the connector's `server.version`, `toolSchemaVersion` (a hash of the
+  instructions and tool definitions), `build` (a hash of the functions source; compare with
+  `node scripts/server-build-id.mjs` at a commit) and Cloud Run `revision`. The deploy commit
+  can't be stamped in: signing accepts only artifacts that match the repository.
 
 Each change writes the new `values` records and an activity entry atomically, then sends the
 phones a `sync` message (FCM on Android, APNs on iPhone). Write tools return a `changeId` for `confirm_change` and `undo`. Once

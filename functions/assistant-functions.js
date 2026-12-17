@@ -20,7 +20,7 @@ const { errorFields, logEvent } = require("./assistant-log");
 const { createMcpHandler, loadSdk } = require("./assistant-mcp");
 const { ToolError } = require("./assistant-snapshot");
 const { createToolContext } = require("./assistant-tool-context");
-const { TOOLS } = require("./assistant-tools");
+const { APP_TOOLS } = require("./assistant-tools");
 const { LEGACY_HOSTS, PRODUCTION_ORIGIN, createOAuth } = require("./assistant-oauth");
 const { createOAuthHandler } = require("./assistant-oauth-http");
 const { createRecordingApns, createRecordingMessaging } = require("./assistant-push");
@@ -195,7 +195,7 @@ exports.undoAssistantChange = connectorCallable("callable.undo", async (request)
   });
   try {
     // Failures after the commit (reaching the phones) are already folded into the message.
-    const out = await TOOLS.find((tool) => tool.name === "undo").handler(ctx, { changeId });
+    const out = await APP_TOOLS.undo.handler(ctx, { changeId });
     await usage(ctx.counts);
     done("ok");
     return { undone: out.data?.changed === true, changeId: out.data?.changeId ?? null, message: out.text };

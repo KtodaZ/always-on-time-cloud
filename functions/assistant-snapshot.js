@@ -239,6 +239,10 @@ function normalizeSnapshot(snapshot) {
 function basis(snapshot, now) {
   const sameDay = formatDay(snapshot.builtAt, snapshot.timeZone) === formatDay(now, snapshot.timeZone);
   const when = formatTime(snapshot.builtAt, snapshot.timeZone, { timeOnly: sameDay });
+  if (snapshot.signedOut) {
+    return `As of ${when} from ${snapshot.device} (${relativeAge(snapshot.builtAt, now)}), which is no longer signed in to this account: ` +
+      "this is an old copy, not the phone's current state. Call get_status and tell the user how to reconnect.";
+  }
   const stale = now - snapshot.builtAt > STALE_MS ? ` (${relativeAge(snapshot.builtAt, now)}; call refresh for a newer copy)` : "";
   return `As of ${when} from ${snapshot.device}${stale}.`;
 }

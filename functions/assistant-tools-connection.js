@@ -16,9 +16,11 @@ const {
   DESTINATIONS, ToolError, appLink, basedOn, basis, cleanText, formatTime, isoLocal, relativeAge, resolveCalendar, resolveEvent,
 } = require("./assistant-snapshot");
 const {
-  canMessage, deviceSnapshot, hasPlus, latestSnapshot, names, noPhone, push, result, sleepUntil, trace,
+  canMessage, hasPlus, latestSnapshot, names, noPhone, noPhoneNow, phoneSignedOutHelp, push, result, sleepUntil, trace,
 } = require("./assistant-tool-context");
 const { changeIdInput } = require("./assistant-tools-write");
+const { accountLabel, checkPhone, describeConnection, problem, recordProbe } = require("./assistant-health");
+const { serverInfo } = require("./assistant-server-info");
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const CAPABILITIES = ["travel", "spokenAlarms", "plus", "pause"];
@@ -48,15 +50,19 @@ const TOOLS = [
   {
     name: "get_status",
     title: "Connection status",
-    description: "Connected phones, when each last shared its alarms, whether alarms are paused, what each phone supports, and whether setup has been confirmed. Use it when setup or the phone's state is unknown; when setup isn't confirmed, test_connection confirms it.",
+    description: "Which Always On Time account this connection uses, whether a phone is signed in to it and answering now, how old its copy of the alarms is, whether setup was ever confirmed, whether alarms are paused, and the connector's own version. A copy older than 10 minutes is checked with the phone first. Call it before telling the user the connection works, and whenever results look empty or old.",
     inputSchema: {},
     annotations: READ,
     scope: "read",
+    waits: true,
     async handler(ctx) {
-      // Only the newest snapshot is read in full; the others' publish times are enough here.
-      const [devices, times, latest, values] = await Promise.all([
-        readDevices(ctx.db, ctx.uid), readSnapshotTimes(ctx.db, ctx.uid), latestSnapshot(ctx), readValues(ctx.db, ctx.uid, [`p_${PAUSED_UNTIL}`]),
+      // Probes a phone whose copy isn't fresh, so this reflects the phone now, not a past setup.
+      const health = await checkPhone(ctx);
+      const [times, values, account] = await Promise.all([
+        readSnapshotTimes(ctx.db, ctx.uid), readValues(ctx.db, ctx.uid, [`p_${PAUSED_UNTIL}`]), accountLabel(ctx),
       ]);
+      const { devices } = health;
+      const latest = health.snapshot;
       const now = ctx.now();
       const timeZone = latest?.timeZone ?? "UTC";
       const ids = new Set([...devices.map((device) => device.id), ...times.map((item) => item.deviceId)]);
@@ -64,40 +70,65 @@ const TOOLS = [
         const device = devices.find((item) => item.id === id) ?? { id };
         const isLatest = latest?.deviceId === id;
         const shared = isLatest ? latest.builtAt : times.find((item) => item.deviceId === id)?.publishedAt ?? null;
+        const signedIn = devices.some((item) => item.id === id);
         return {
           deviceId: id,
+          shortId: id.slice(0, 8),
           name: cleanText(device.deviceName, 100) || (isLatest ? latest.device : null) || "phone",
           platform: device.platform === "android" || device.platform === "ios" ? device.platform : null,
           appVersion: cleanText(device.appVersion, 40) || null,
           capabilities: Array.isArray(device.capabilities) ? device.capabilities.filter((item) => CAPABILITIES.includes(item)) : [],
-          canReceiveMessages: canMessage(ctx, device),
+          signedIn,
+          canReceiveMessages: signedIn && canMessage(ctx, device),
           lastSharedAt: shared ? isoLocal(shared, timeZone) : null,
           lastSharedMillis: shared,
         };
       });
       const setupConfirmed = Boolean(ctx.grant.setupConfirmedAt);
+      const connection = describeConnection(ctx, health);
+      const server = serverInfo();
       const pausedRecord = parseStored(values[`p_${PAUSED_UNTIL}`]);
-      const pausedUntil = latest ? latest.paused.until : Number.isSafeInteger(pausedRecord) ? pausedRecord : 0;
-      const lines = [`Connected as ${ctx.grant.clientName}.`];
-      if (!phones.length) {
+      const pausedUntil = latest && !latest.signedOut ? latest.paused.until : Number.isSafeInteger(pausedRecord) ? pausedRecord : 0;
+      const lines = [`Connected as ${ctx.grant.clientName} to the Always On Time account ${account ?? "this connection signed in with"}.`];
+      const data = { setupConfirmed, account: { label: account }, phoneSignedIn: devices.length > 0, connection, phones, server };
+      const serverLine = `Connector: server ${server.version}, tools ${server.toolSchemaVersion}${server.build ? `, build ${server.build}` : ""}${server.revision ? `, revision ${server.revision}` : ""}.`;
+      if (health.state === "noPhone") {
         const link = appLink(ctx.origin, "assistants");
-        lines.push(`No phone has finished connecting. Ask the user to open Always On Time on their phone, signed in with the same account. Link: ${link}`);
-        return result(lines.join("\n"), { setupConfirmed, phones, links: { assistants: link } });
+        lines.push(`No phone has finished connecting. Ask the user to open Always On Time on their phone, signed in with the same account (${account ?? "the one used here"}). If the app is already set up, check its Settings > Account & sync shows that account; if it shows another, reconnect this assistant with the phone's account. Link: ${link}`);
+        lines.push(serverLine);
+        return result(lines.join("\n"), { ...data, links: { assistants: link } });
+      }
+      if (health.state === "signedOut") {
+        const help = await phoneSignedOutHelp(ctx, latest);
+        lines.push(`Health: not working. ${help.text}`);
+        lines.push(serverLine);
+        return result(lines.join("\n"), { ...data, links: help.data.links, timeZone });
       }
       lines.push(setupConfirmed
-        ? `Setup confirmed ${formatTime(ctx.grant.setupConfirmedAt, timeZone)}.`
+        ? `Setup confirmed ${formatTime(ctx.grant.setupConfirmedAt, timeZone)} (a past check; the health line says whether the phone answers now).`
         : "Setup is not confirmed yet: call test_connection now and tell the user the result.");
       for (const phone of phones) {
         const shared = phone.lastSharedMillis ? `last shared alarms ${relativeAge(phone.lastSharedMillis, now)}` : "hasn't shared alarms yet";
         const parts = [phone.platform === "ios" ? "iPhone" : phone.platform === "android" ? "Android" : null, phone.appVersion ? `app ${phone.appVersion}` : null,
-          phone.canReceiveMessages ? "can receive changes instantly" : "gets changes on its next sync", shared].filter(Boolean);
+          `id ${phone.shortId}`,
+          !phone.signedIn ? "no longer signed in to this account" : phone.canReceiveMessages ? "can receive changes instantly" : "gets changes on its next sync", shared].filter(Boolean);
         lines.push(`Phone: ${phone.name} (${parts.join("; ")}).`);
+      }
+      if (health.state === "healthy") {
+        lines.push(health.probed ? "Health: working. The phone answered just now." : "Health: working. The phone's copy is current.");
+      } else {
+        const permissions = appLink(ctx.origin, "permissions");
+        const battery = appLink(ctx.origin, "battery");
+        lines.push(`Health: not confirmed. ${problem(ctx, health)} Don't present the alarms, rules, history or pause state below as current. ` +
+          `Ask the user to open Always On Time on the phone, check Settings > Account & sync shows ${account ?? "the account used here"}, then call test_connection. ` +
+          `If it still doesn't answer, check notifications and battery: ${permissions} and ${battery}`);
+        data.links = { permissions, battery, account: appLink(ctx.origin, "account") };
       }
       lines.push(`Alarms are ${describePause(pausedUntil, timeZone)}.`);
       if (latest) lines.push(basis(latest, now));
+      lines.push(serverLine);
       return result(lines.join("\n"), {
-        setupConfirmed,
-        phones,
+        ...data,
         alarms: { paused: pausedUntil !== 0, pausedUntil: pausedUntil > 0 ? isoLocal(pausedUntil, timeZone) : pausedUntil === -1 ? "until resumed" : null },
         timeZone,
         plus: hasPlus(devices),
@@ -126,10 +157,14 @@ const TOOLS = [
       const phones = await readDevices(ctx.db, ctx.uid);
       const poll = appliedTracker(ctx);
       let snapshots = [];
-      await sleepUntil(ctx, deadline, async () => {
-        snapshots = await poll();
-        return snapshots.length > 0 && snapshots.every((snapshot) => snapshot.valuesAppliedThrough >= writtenAt);
-      });
+      // Only phones still signed in to the account count: a copy left by one that signed out never catches up.
+      const signedIn = (list) => list.filter((snapshot) => phones.some((device) => device.id === snapshot.deviceId));
+      if (phones.length) {
+        await sleepUntil(ctx, deadline, async () => {
+          snapshots = signedIn(await poll());
+          return snapshots.length > 0 && snapshots.every((snapshot) => snapshot.valuesAppliedThrough >= writtenAt);
+        });
+      }
       const reached = snapshots.filter((snapshot) => snapshot.valuesAppliedThrough >= writtenAt);
       const waiting = snapshots.filter((snapshot) => snapshot.valuesAppliedThrough < writtenAt);
       // An older app ignores a preference it doesn't know yet reports it as applied.
@@ -169,6 +204,11 @@ const TOOLS = [
       if (!devices.length) {
         ctx.count("setupTests.noDevices");
         trace(ctx, { status: "noDevices" });
+        const last = await latestSnapshot(ctx);
+        if (last?.signedOut) {
+          const help = await phoneSignedOutHelp(ctx, last);
+          return result(help.text, { outcome: "noDevices", ...help.data });
+        }
         const link = appLink(ctx.origin, "assistants");
         return result(`Open Always On Time on your phone to finish connecting (signed in with the same account), then run this test again. Link: ${link}`, {
           outcome: "noDevices", links: { assistants: link },
@@ -188,6 +228,7 @@ const TOOLS = [
           return received.length === reachable.length;
         });
       }
+      if (reachable.length) await recordProbe(ctx, received.length > 0);
       const missing = devices.filter((device) => !received.some((item) => item.id === device.id));
       const lines = [];
       if (received.length) lines.push(`Message received on ${names(received)}.`);
@@ -216,36 +257,27 @@ const TOOLS = [
   {
     name: "refresh",
     title: "Refresh from the phone",
-    description: "Asks the phones to share their alarms now and waits for a fresh copy; returns it, or the last one with its time. Use it when the snapshot looks old or right after the user changed something in the app.",
+    description: "Asks the phones to share their alarms now and waits for a fresh copy; returns it, or the last one with its time. Use it when the snapshot looks old or right after the user changed something in the app. When it gets no answer, the connector is connected but the phone isn't responding: say so, and don't present the old copy as current.",
     inputSchema: { waitSeconds: z.number().int().min(1).max(15).optional().describe("How long to wait (default 10, at most 15).") },
     annotations: READ,
     scope: "read",
     waits: true,
     async handler(ctx, args) {
-      const devices = await readDevices(ctx.db, ctx.uid);
-      if (!devices.length) return noPhone(ctx);
-      const requestId = `req_${randomBytes(12).toString("base64url")}`;
-      trace(ctx, { requestId });
-      const sent = await push(ctx, "publish", { requestId }, devices);
-      if (sent.limited) throw new ToolError("Too many messages to the phone recently; wait a few minutes and try again.");
-      const deadline = ctx.now() + (args.waitSeconds ?? 10) * 1000;
-      // Polls only the publish times until the answering snapshot appears, then reads that one.
-      const answered = sent.sent.length ? await sleepUntil(ctx, deadline, async () => {
-        const times = await readSnapshotTimes(ctx.db, ctx.uid);
-        return times.find((item) => item.requestId === requestId) ?? null;
-      }) : null;
-      let fresh = answered ? await deviceSnapshot(ctx, answered.deviceId) : null;
-      if (fresh && fresh.requestId !== requestId) fresh = null;
-      const snapshot = fresh ?? await latestSnapshot(ctx);
+      const health = await checkPhone(ctx, { probe: "always", waitMs: (args.waitSeconds ?? 10) * 1000 });
+      if (!health.devices.length) return noPhoneNow(ctx);
+      if (health.limited) throw new ToolError("Too many messages to the phone recently; wait a few minutes and try again.");
+      const fresh = health.answered;
+      const snapshot = health.snapshot;
       if (!snapshot) return noPhone(ctx);
       trace(ctx, { status: fresh ? "fresh" : "stale" });
       const alarms = snapshot.events.reduce((total, event) => total + event.alarms.filter((alarm) => alarm.status === "on").length, 0);
       const summary = `${snapshot.events.length} events with ${alarms} upcoming alarms on ${snapshot.calendars.filter((c) => c.watched).length} watched calendars.`;
       const text = fresh
         ? `Fresh from ${snapshot.device}: ${summary}`
-        : `${snapshot.device} didn't answer in time; the last copy is ${relativeAge(snapshot.builtAt, ctx.now())} old. ${basis(snapshot, ctx.now())} ${summary}`;
+        : `${snapshot.device} didn't answer in time: the connector is connected, but the phone isn't responding, so this is not its current state. The last copy is ${relativeAge(snapshot.builtAt, ctx.now())} old. ${basis(snapshot, ctx.now())} ${summary} Call get_status for what to check.`;
       return result(text, {
         fresh: Boolean(fresh),
+        connection: describeConnection(ctx, health),
         basedOn: basedOn(snapshot),
         events: snapshot.events.length,
         alarms,

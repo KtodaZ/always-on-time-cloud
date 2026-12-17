@@ -238,7 +238,7 @@ const json = { 'Content-Type': 'application/json' };
   const review = await connectWith(reviewer.idToken);
   assert.ok(review.access_token, JSON.stringify(review));
   // The stand-in phone registers on the first tool call and answers like a phone.
-  assert.match((await tool(review.access_token, 'get_status')).text, /Phone: Pixel 9 \(demo\) \(Android; can receive changes instantly/);
+  assert.match((await tool(review.access_token, 'get_status')).text, /Phone: Pixel 9 \(demo\) \(Android; id [\w-]{8}; can receive changes instantly/);
   assert.deepEqual((await tool(review.access_token, 'test_connection', { waitSeconds: 10 })).structuredContent.received, ['Pixel 9 (demo)']);
   const standup = (await tool(review.access_token, 'find_events', { query: 'team standup' })).structuredContent.events[0];
   assert.equal(standup.recurring, true);

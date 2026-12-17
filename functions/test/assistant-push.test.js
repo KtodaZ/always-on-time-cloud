@@ -206,14 +206,19 @@ test("without a configured APNs transport iPhones fail as apns:unconfigured and 
 });
 
 function toolContext(env, clientName = "Claude") {
+  // Waiting moves the clock on, as real time does, so a phone that never answers times out.
+  let waited = 0;
   return createToolContext({
     db: env.db,
     uid: "alice",
     grant: { grantId: "g1", clientName, assistant: "claude", scopes: ["alarms.read", "alarms.write"], setupConfirmedAt: null },
     logId: "log_alice",
     origin: "https://alwaysontime.zombit.io",
-    now: () => env.db.now(),
-    sleep: env.sleep ?? (async () => {}),
+    now: () => env.db.now() + waited,
+    sleep: async (ms) => {
+      waited += ms;
+      if (env.sleep) await env.sleep(ms);
+    },
     messaging: env.messaging,
     apns: env.apns,
     logger: env.logger,
@@ -274,4 +279,21 @@ test('risky rule notifications name the connected assistant and rule, with the u
   assert.equal(payload.aps.alert.body,text);
   assert.equal(payload.aps.category,CHANGE_CATEGORY);
   assert.equal(payload.aot.assistant,'Claude');
+});
+
+test("the app's own undo doesn't wait for the phone to confirm", async () => {
+  const { APP_TOOLS } = require("../assistant-tools");
+  const env = setup({ devices: ["android"] });
+  let waited = 0;
+  env.sleep = async (ms) => {
+    waited += ms;
+  };
+  const ctx = toolContext(env);
+  const paused = await applyChange(ctx, {
+    recordIds: ["p_alarms_paused_until"], build: () => ({ p_alarms_paused_until: -1 }), tool: "pause_alarms", summary: "Paused alarms",
+  });
+  const undone = await APP_TOOLS.undo.handler(ctx, { changeId: paused.data.changeId });
+  assert.equal(undone.data.changed, true);
+  assert.equal(undone.data.delivery, undefined);
+  assert.equal(waited, 0);
 });

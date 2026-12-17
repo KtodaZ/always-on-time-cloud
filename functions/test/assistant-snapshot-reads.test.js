@@ -146,7 +146,8 @@ test("alarm history reads a bounded page of the newest entries", async () => {
   assert.equal(out.data.total, 200, "at most four times what one answer shows");
   assert.equal(out.data.entries.length, 50);
   assert.match(out.data.entries[0].title, /^Meeting 0$/);
-  assert.ok(db.reads - reads <= 202, `read ${db.reads - reads} documents`);
+  // The page, plus the sync check's device list, latest snapshot and that phone's device document.
+  assert.ok(db.reads - reads <= 205, `read ${db.reads - reads} documents`);
 });
 
 test("titles lose variation selectors, tag characters and other invisible characters", () => {

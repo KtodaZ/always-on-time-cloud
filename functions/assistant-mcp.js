@@ -17,7 +17,7 @@ const SLOW_MS = 5000;
 // JSON-RPC batches are refused above this many messages (MCP 2025-06-18 dropped batching).
 const MAX_BATCH = 5;
 const ACCESS_TOKEN = /^aot_at_[A-Za-z0-9_-]{43}$/;
-const SERVER_VERSION = "1.0.0";
+const { SERVER_VERSION } = require("./assistant-server-info");
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
