@@ -7,7 +7,7 @@
 
 const { LIMITS, consume } = require("./assistant-limits");
 const {
-  COLLECTIONS, readAppliedState, readDevices, readLatestSnapshot, readSnapshot, readSnapshotTimes, recordChange, refs,
+  COLLECTIONS, readAppliedState, readDevices, readLatestSnapshot, readSnapshot, readSnapshotTimes, recordChange,
 } = require("./assistant-data");
 const { ensureDemoPhone, isDemoAccount, isDemoDelivery } = require("./assistant-demo-phone");
 const { deliveryFields, errorFields, logEvent } = require("./assistant-log");
@@ -85,14 +85,29 @@ const usable = (snapshot) => (snapshot && snapshot.payload && snapshot.published
 
 /** The newest snapshot, normalized, or null (none, or its payload can't be read). Only that snapshot is read. */
 async function latestSnapshot(ctx) {
-  const snapshot = usable(await readLatestSnapshot(ctx.db, ctx.uid));
-  if (!snapshot) return null;
-  // A phone deletes its device document when it signs out or its account stops being connected,
-  // and the server deletes it when its push token dies. Its snapshot can outlive it (offline at
-  // sign-out, an account switch): that copy is old, and nothing sent here reaches the phone.
-  const device = await refs.devices(ctx.db, ctx.uid).doc(snapshot.deviceId).get();
-  return { ...snapshot, signedOut: !device.exists };
+  return cached(ctx, "latest", async () => {
+    const snapshot = usable(await readLatestSnapshot(ctx.db, ctx.uid));
+    if (!snapshot) return null;
+    // A phone deletes its device document when it signs out or its account stops being connected,
+    // and the server deletes it when its push token dies. Its snapshot can outlive it (offline at
+    // sign-out, an account switch). With no phone left on the account, that copy is old and
+    // nothing sent here reaches a phone.
+    return { ...snapshot, signedOut: (await currentDevices(ctx)).length === 0 };
+  });
 }
+
+/**
+ * Reads shared by the checks around one tool call (assistant-tools.js resets ctx.cache per call),
+ * so the safeguards don't read the devices or the latest snapshot a second time.
+ */
+function cached(ctx, key, load) {
+  ctx.cache ??= {};
+  if (!(key in ctx.cache)) ctx.cache[key] = load();
+  return ctx.cache[key];
+}
+
+/** The account's phones (readDevices), once per tool call. */
+const currentDevices = (ctx) => cached(ctx, "devices", () => readDevices(ctx.db, ctx.uid));
 
 /** One phone's snapshot, normalized, or null. */
 async function deviceSnapshot(ctx, deviceId) {
@@ -112,7 +127,7 @@ function maskEmail(email) {
   if (typeof email !== "string") return null;
   const at = email.lastIndexOf("@");
   if (at < 1) return null;
-  return `${email.slice(0, Math.min(2, at))}…${email.slice(at)}`;
+  return `${email.slice(0, at > 2 ? 2 : 1)}…${email.slice(at)}`;
 }
 
 /**
@@ -125,7 +140,7 @@ async function phoneSignedOutHelp(ctx, snapshot) {
   const label = maskEmail((await accountEmails(ctx))[0]);
   const thisAccount = label ? `the account this assistant is connected to (${label})` : "the account this assistant is connected to";
   const text = `No phone is signed in to this account now. The last copy of the alarms came from ${snapshot.device} ${relativeAge(snapshot.builtAt, ctx.now())}; ` +
-    "that phone has since signed out of Always On Time or switched to a different account, so that copy is not current and changes made here won't reach it. " +
+    "since then that phone signed out of Always On Time, switched to a different account, or was reinstalled, so that copy is not current and changes made here won't reach a phone until one connects to this account. " +
     "Tell the user the connector itself works but isn't linked to the account on their phone, and how to fix it: on the phone, open Always On Time, " +
     `Settings > Account & sync, and check which account it uses (${account}). Then either sign in there with ${thisAccount}, ` +
     "or remove this connection in the assistant's connector settings and connect again, signing in with the phone's account. " +
@@ -256,6 +271,7 @@ module.exports = {
   hasCapability,
   hasPlus,
   deviceSnapshot,
+  currentDevices,
   latestSnapshot,
   maskEmail,
   phonesWithoutSkipKeywords,

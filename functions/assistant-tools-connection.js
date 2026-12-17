@@ -157,10 +157,14 @@ const TOOLS = [
       const phones = await readDevices(ctx.db, ctx.uid);
       const poll = appliedTracker(ctx);
       let snapshots = [];
-      await sleepUntil(ctx, deadline, async () => {
-        snapshots = await poll();
-        return snapshots.length > 0 && snapshots.every((snapshot) => snapshot.valuesAppliedThrough >= writtenAt);
-      });
+      // Only phones still signed in to the account count: a copy left by one that signed out never catches up.
+      const signedIn = (list) => list.filter((snapshot) => phones.some((device) => device.id === snapshot.deviceId));
+      if (phones.length) {
+        await sleepUntil(ctx, deadline, async () => {
+          snapshots = signedIn(await poll());
+          return snapshots.length > 0 && snapshots.every((snapshot) => snapshot.valuesAppliedThrough >= writtenAt);
+        });
+      }
       const reached = snapshots.filter((snapshot) => snapshot.valuesAppliedThrough >= writtenAt);
       const waiting = snapshots.filter((snapshot) => snapshot.valuesAppliedThrough < writtenAt);
       // An older app ignores a preference it doesn't know yet reports it as applied.

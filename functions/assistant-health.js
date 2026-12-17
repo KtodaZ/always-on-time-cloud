@@ -8,10 +8,10 @@
 
 const { randomBytes } = require("node:crypto");
 
-const { COLLECTIONS, readDevices, readSnapshotTimes, toMillis } = require("./assistant-data");
+const { COLLECTIONS, readSnapshotTimes, toMillis } = require("./assistant-data");
 const { errorFields, logEvent } = require("./assistant-log");
 const { relativeAge } = require("./assistant-snapshot");
-const { canMessage, deviceSnapshot, latestSnapshot, maskEmail, push, sleepUntil, trace } = require("./assistant-tool-context");
+const { canMessage, currentDevices, deviceSnapshot, latestSnapshot, maskEmail, push, sleepUntil, trace } = require("./assistant-tool-context");
 
 // A copy this new is current: no probe needed. Older copies are checked with a publish request.
 const FRESH_MS = 10 * 60 * 1000;
@@ -78,6 +78,8 @@ async function probe(ctx, devices, waitMs = PROBE_WAIT_MS) {
   let fresh = answered ? await deviceSnapshot(ctx, answered.deviceId) : null;
   if (fresh && fresh.requestId !== requestId) fresh = null;
   await recordProbe(ctx, Boolean(fresh));
+  // The account's latest snapshot may have changed; later reads in this call fetch it again.
+  if (ctx.cache) delete ctx.cache.latest;
   return { limited: false, snapshot: fresh ? { ...fresh, signedOut: false } : null, sentTo: sent.sent };
 }
 
@@ -86,7 +88,7 @@ async function probe(ctx, devices, waitMs = PROBE_WAIT_MS) {
  * always ("always"), or never ("never"; a recent failed probe still counts).
  */
 async function checkPhone(ctx, { probe: mode = "auto", waitMs } = {}) {
-  const [devices, latest] = await Promise.all([readDevices(ctx.db, ctx.uid), latestSnapshot(ctx)]);
+  const [devices, latest] = await Promise.all([currentDevices(ctx), latestSnapshot(ctx)]);
   const now = ctx.now();
   const base = { devices, snapshot: latest, probed: false, answered: null, limited: false };
   if (!devices.length) return { ...base, state: latest?.signedOut ? "signedOut" : "noPhone" };
@@ -132,13 +134,15 @@ function problem(ctx, health) {
   const age = snapshot ? relativeAge(snapshot.builtAt, ctx.now()) : null;
   switch (health.state) {
     case "signedOut":
-      return `No phone is signed in to this Always On Time account now (the last copy came from ${snapshot.device} ${age}). The assistant may be connected to a different account than the phone uses.`;
+      return `No phone is signed in to this Always On Time account now (the last copy came from ${snapshot.device} ${age}). The assistant may be connected to a different account than the phone uses, or the app was reinstalled and hasn't connected again.`;
     case "noPhone":
       return "No phone has connected to this Always On Time account yet. If the app is already set up on a phone, the assistant may be connected to a different account than the phone uses.";
     case "unresponsive":
       return `The connector is signed in, but the phone didn't answer${snapshot ? `; its last copy is from ${age}` : ""}. It may be offline, restricted in the background, or signed in to a different account.`;
     case "stale":
-      return `The phone's last copy is from ${age} and it wasn't checked just now.`;
+      return snapshot
+        ? `The phone's last copy is from ${age} and it wasn't checked just now.`
+        : "The phone hasn't shared its alarms yet and couldn't be checked just now.";
     default:
       return null;
   }

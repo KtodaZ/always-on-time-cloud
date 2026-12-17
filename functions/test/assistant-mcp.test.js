@@ -453,6 +453,29 @@ test("reconnecting the phone's account turns a signed-out connection healthy aga
   });
 });
 
+test("a second phone that left doesn't mark a signed-in account as signed out, and confirmations don't wait for it", async () => {
+  const { db, handler, token } = setup();
+  // An old phone left (device document gone) but its snapshot is the newest.
+  db.documents.set("accounts/alice/assistantSnapshots/99999999-9999-4999-8999-999999999999", {
+    schemaVersion: 1, publishedAt: new Date(T0), payload: snapshotPayload(),
+  });
+  await withServer(handler, async ({ call }) => {
+    const upcoming = await call(token, "list_upcoming_alarms");
+    assert.doesNotMatch(upcoming.text, /no longer signed in|Sync check/);
+    const changed = await call(token, "set_event_alarms", { event: STANDUP, leadTimes: [15] });
+    assert.equal(changed.structuredContent.delivery, "confirmed");
+    assert.deepEqual(changed.structuredContent.waitingOn, []);
+  });
+});
+
+test("the masked account keeps the domain and at most two characters", () => {
+  const { maskEmail } = require("../assistant-tool-context");
+  assert.equal(maskEmail("szomba.ceane@gmail.com"), "sz…@gmail.com");
+  assert.equal(maskEmail("ab@zombit.io"), "a…@zombit.io");
+  assert.equal(maskEmail("a@zombit.io"), "a…@zombit.io");
+  assert.equal(maskEmail("not-an-email"), null);
+});
+
 test("get_status reports the connector's version, tool schema and build apart from the app version", async () => {
   const { handler, token } = setup();
   const { serverInfo, SERVER_VERSION, buildId } = require("../assistant-server-info");

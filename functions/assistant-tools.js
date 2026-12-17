@@ -16,6 +16,7 @@ const z = require("zod");
 
 const { HISTORY_DAYS, SNAPSHOT_WINDOW_DAYS, UNDO_DAYS } = require("./assistant-data");
 const { UNHEALTHY, checkPhone, describeConnection, problem, quiet } = require("./assistant-health");
+const { errorFields, logEvent } = require("./assistant-log");
 const { ToolError } = require("./assistant-snapshot");
 const { CONFIRM_LATER, noPhone, trace } = require("./assistant-tool-context");
 const connection = require("./assistant-tools-connection");
@@ -93,9 +94,10 @@ function guardWrite(tool) {
     } : tool.inputSchema,
     async handler(ctx, args) {
       const { confirmedWithoutPhone, ...rest } = args;
-      if (guarded) {
+      // Once the user agreed to save without a phone, probing again only costs a push and a wait.
+      if (guarded && confirmedWithoutPhone !== true) {
         const health = await checkPhone(ctx);
-        if (UNHEALTHY.includes(health.state) && confirmedWithoutPhone !== true) {
+        if (UNHEALTHY.includes(health.state)) {
           ctx.count(`writeGuard.${health.state}`);
           trace(ctx, { status: `refused_${health.state}` });
           throw new ToolError(
@@ -112,7 +114,18 @@ function guardWrite(tool) {
       }
       // The log line keeps the write's own status; the confirmation is its delivery.
       const { status } = ctx.trace;
-      const confirm = await byName.confirm_change.handler(ctx, { changeId: out.data.changeId, waitSeconds: POST_WRITE_WAIT_SECONDS });
+      let confirm;
+      try {
+        confirm = await byName.confirm_change.handler(ctx, { changeId: out.data.changeId, waitSeconds: POST_WRITE_WAIT_SECONDS });
+      } catch (error) {
+        // The change is saved; failing to check it only leaves it pending (as applyChange does for pushes).
+        logEvent(ctx.logger, "warn", "write.confirm_failed", { logId: ctx.logId, changeId: out.data.changeId, ...errorFields(error) });
+        trace(ctx, { status, delivery: "pending" });
+        return {
+          text: `${out.text.replace(CONFIRM_LATER, ".")} Not confirmed on the phone yet: don't tell the user it's done on the phone. Call confirm_change with this changeId to check.`,
+          data: { ...out.data, delivery: "pending", appliedOnPhone: false },
+        };
+      }
       const { outcome } = confirm.data;
       trace(ctx, { status, delivery: outcome });
       const applied = outcome === "confirmed" || outcome === "partial";
@@ -124,7 +137,18 @@ function guardWrite(tool) {
   };
 }
 
-const safeguard = (tool) => (FLAGGED_READS.has(tool.name) ? flagRead(tool) : tool.scope === "write" ? guardWrite(tool) : tool);
+const guarded = (tool) => (FLAGGED_READS.has(tool.name) ? flagRead(tool) : tool.scope === "write" ? guardWrite(tool) : tool);
+/** Every call starts with an empty per-call cache (assistant-tool-context.js `cached`). */
+function safeguard(tool) {
+  const inner = guarded(tool);
+  return {
+    ...inner,
+    handler(ctx, args) {
+      ctx.cache = {};
+      return inner.handler(ctx, args);
+    },
+  };
+}
 
 const TOOLS = [
   "list_rules", "preview_rule", "apply_rule",
@@ -133,4 +157,7 @@ const TOOLS = [
   "confirm_change", "test_connection", "refresh", "open_in_app",
 ].map((name) => safeguard(byName[name]));
 
-module.exports = { INSTRUCTIONS, TOOLS, noPhone };
+/** The tools without the MCP safeguards, for the app's own callables (its undo must not wait on itself). */
+const APP_TOOLS = { undo: byName.undo };
+
+module.exports = { APP_TOOLS, INSTRUCTIONS, TOOLS, noPhone };

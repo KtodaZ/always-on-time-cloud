@@ -280,3 +280,20 @@ test('risky rule notifications name the connected assistant and rule, with the u
   assert.equal(payload.aps.category,CHANGE_CATEGORY);
   assert.equal(payload.aot.assistant,'Claude');
 });
+
+test("the app's own undo doesn't wait for the phone to confirm", async () => {
+  const { APP_TOOLS } = require("../assistant-tools");
+  const env = setup({ devices: ["android"] });
+  let waited = 0;
+  env.sleep = async (ms) => {
+    waited += ms;
+  };
+  const ctx = toolContext(env);
+  const paused = await applyChange(ctx, {
+    recordIds: ["p_alarms_paused_until"], build: () => ({ p_alarms_paused_until: -1 }), tool: "pause_alarms", summary: "Paused alarms",
+  });
+  const undone = await APP_TOOLS.undo.handler(ctx, { changeId: paused.data.changeId });
+  assert.equal(undone.data.changed, true);
+  assert.equal(undone.data.delivery, undefined);
+  assert.equal(waited, 0);
+});
