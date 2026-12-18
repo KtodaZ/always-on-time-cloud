@@ -15,7 +15,7 @@
 const FIELDS = [
   "logId", "grantId", "clientId", "client", "assistant", "tool", "outcome", "reason", "durationMs",
   "changeId", "undoneChangeId", "requestId", "pingId", "recordIds", "push", "deviceId", "type",
-  "errorName", "errorCode", "errorMessage", "kind", "scopes", "remaining", "connections",
+  "errorName", "errorCode", "errorMessage", "errorKind", "kind", "scopes", "remaining", "connections",
   "replacedGrantIds", "revokedGrantId", "revoked", "count", "path", "status", "delivery",
 ];
 const ALLOWED = new Set(FIELDS);
@@ -47,6 +47,22 @@ function errorFields(error) {
   if (error?.code !== undefined) fields.errorCode = String(error.code).slice(0, 80);
   if (!(error instanceof SyntaxError) && typeof error?.message === "string") fields.errorMessage = scrubMessage(error.message.slice(0, 1000)).slice(0, MAX_STRING);
   return fields;
+}
+
+/**
+ * Which of the connector's own error messages a tool call returned, without what it quoted: quoted
+ * text (event titles, calendar names), email addresses and numbers are blanked and anything after
+ * ": " (a detail) is dropped. Enough to tell the messages apart in the log.
+ */
+function errorKind(message) {
+  if (typeof message !== "string") return undefined;
+  return message
+    .replace(/"(?:[^"\\]|\\.)*"/g, "\"…\"")
+    .replace(/[“«][^”»]*[”»]/g, "\"…\"")
+    .replace(/\S+@\S+/g, "…@…")
+    .replace(/\d+/g, "#")
+    .split(": ")[0]
+    .slice(0, 120);
 }
 
 /** Per-device outcome of a push (sendToDevices' result), keyed by the phone's deviceId. */
@@ -84,4 +100,4 @@ function logEvent(logger, level, event, fields = {}) {
   }
 }
 
-module.exports = { FIELDS, clientIdForLog, deliveryFields, errorFields, logEvent, scrubMessage };
+module.exports = { FIELDS, clientIdForLog, deliveryFields, errorFields, errorKind, logEvent, scrubMessage };

@@ -303,6 +303,16 @@ function localOnly(calendar) {
   return new ToolError(`${quoted(calendar.name)} is a local calendar on the phone without a portable identity, so it can only be changed in the app.`);
 }
 
+/**
+ * The key inside what an assistant passed: results show keys as "[e_1234abcd5678]", and models
+ * sometimes keep the brackets, quotes or a trailing period. Anything else is returned trimmed.
+ */
+function eventRef(text) {
+  const trimmed = text.trim();
+  const found = trimmed.match(/(?:^|[^A-Za-z0-9_])([es]_[A-Fa-f0-9]{8,})(?![A-Za-z0-9_])/);
+  return found ? found[1].toLowerCase() : trimmed;
+}
+
 /** Inputs that can name an event or series. */
 function hasGoogleIds(args) {
   return typeof args.googleCalendarId === "string" && typeof args.googleEventId === "string";
@@ -312,12 +322,22 @@ function hasGoogleIds(args) {
  * Resolves the event the assistant means, from an event key (full or short) or Google Calendar ids.
  * Returns {eventKey, seriesKey, calendarKey, event (snapshot entry or null), recurring}.
  */
-function resolveEvent(snapshot, args, { accountEmails = [], needOccurrence = true } = {}) {
+function resolveEvent(snapshot, args, { accountEmails = [], needOccurrence = true, seriesMeansNext = false, now = Date.now() } = {}) {
   const events = snapshot?.events ?? [];
   if (typeof args.event === "string" && args.event.trim()) {
-    const ref = args.event.trim();
+    const ref = eventRef(args.event);
     if (ref.startsWith("s_")) {
-      if (needOccurrence) throw new ToolError("That is a series key; use an event key (e_...) for one occurrence.");
+      if (needOccurrence && seriesMeansNext) {
+        // A read about "this meeting" given its series key: the next occurrence the phone shared.
+        const { keys } = matchKey(events, "seriesKey", ref, "s_");
+        if (keys?.length > 1) throw new ToolError("That short key matches more than one series; use the full key.");
+        const occurrences = keys?.length === 1 ? events.filter((item) => item.seriesKey === keys[0] && item.eventKey) : [];
+        const next = occurrences.filter((item) => (item.end ?? item.start) > now).sort((a, b) => a.start - b.start)[0]
+          ?? occurrences.sort((a, b) => b.start - a.start)[0];
+        if (!next) throw new ToolError("No upcoming event belongs to that series key. Use find_events to look it up.");
+        return { eventKey: next.eventKey, seriesKey: next.seriesKey ?? null, calendarKey: next.calendarKey ?? null, event: next, recurring: Boolean(next.recurring) };
+      }
+      if (needOccurrence) throw new ToolError("That is a series key; use an event key (e_...) for one occurrence, or set_series_alarms for the whole series.");
       const { keys } = matchKey(events, "seriesKey", ref, "s_");
       const key = keys?.length === 1 ? keys[0] : isSeriesKey(ref) ? ref : null;
       if (!key) throw new ToolError("No upcoming event belongs to that series key. Use find_events to look it up.");

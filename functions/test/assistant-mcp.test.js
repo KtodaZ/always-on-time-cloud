@@ -968,11 +968,12 @@ test("every tool call logs one line with its ids, and never titles, arguments or
     const sentPublish = messaging.sent.find((message) => message.data.type === "publish");
     assert.deepEqual([refresh.requestId, refresh.status], [sentPublish.data.requestId, "fresh"]);
     assert.equal(refused.outcome, "tool_error");
+    assert.match(refused.errorKind, /doesn't repeat; use set_event_alarms/, "the message kind is logged, without the title it quotes");
     assert.deepEqual(logs.find((entry) => entry.assistantEvent === "oauth.token_rejected").reason, "unknown");
   });
   const text = JSON.stringify(logs);
   assert.ok(logs.every((entry) => !("uid" in entry)));
-  for (const secret of ["alice", "Team standup", "Dentist", "Pixel 9", "leadTimes", "aot_at_", "fcm-token", "alex@example.com", "doesn't repeat"]) {
+  for (const secret of ["alice", "Team standup", "Dentist", "Pixel 9", "leadTimes", "aot_at_", "fcm-token", "alex@example.com"]) {
     assert.ok(!text.includes(secret), `log contains ${secret}`);
   }
 });
@@ -1182,4 +1183,43 @@ test("tool calls over the limit are refused without a usage write and counted wi
     await call(BOB, "get_settings");
     assert.equal(usageOf(db).rateLimited, 1);
   });
+});
+
+test("event keys as assistants copy them (brackets, quotes, upper case) still resolve", async () => {
+  const { handler, token } = setup();
+  await withServer(handler, async ({ call }) => {
+    for (const event of [`[${STANDUP.slice(0, 14)}]`, `"${STANDUP}"`, ` ${STANDUP.slice(0, 14).toUpperCase().replace("E_", "e_")}. `, `event ${STANDUP.slice(0, 14)}`]) {
+      const explained = await call(token, "explain_alarm", { event });
+      assert.equal(explained.isError, undefined, event);
+      assert.match(explained.text, /"Team standup"/, event);
+    }
+  });
+});
+
+test("explain_alarm takes a series key and explains the next occurrence; writes still need the event key", async () => {
+  const { handler, token } = setup();
+  await withServer(handler, async ({ call }) => {
+    const explained = await call(token, "explain_alarm", { event: STANDUP_SERIES });
+    assert.equal(explained.isError, undefined);
+    assert.equal(explained.structuredContent.event.eventKey, STANDUP);
+    const short = await call(token, "explain_alarm", { event: `[${STANDUP_SERIES.slice(0, 14)}]` });
+    assert.equal(short.structuredContent.event.eventKey, STANDUP);
+    const write = await call(token, "set_event_alarms", { event: STANDUP_SERIES, mode: "off", confirmedWithoutPhone: true });
+    assert.equal(write.isError, true);
+    assert.match(write.text, /set_series_alarms for the whole series/);
+  });
+});
+
+test("a tool error logs its kind with quoted text, emails and numbers blanked", async () => {
+  const { handler, token, logs } = setup();
+  await withServer(handler, async ({ call }) => {
+    assert.equal((await call(token, "explain_alarm", { event: "e_ffffffffffff" })).isError, true);
+    assert.equal((await call(token, "find_events", { calendar: "Secret project" })).isError, true);
+  });
+  const kinds = logs.filter((entry) => entry.outcome === "tool_error").map((entry) => entry.errorKind);
+  assert.deepEqual(kinds, [
+    "No event in the next # days on watched calendars has that key. Use find_events to look it up.",
+    "No calendar named \"…\" on the phone. Call list_calendars to see them.",
+  ]);
+  assert.ok(!JSON.stringify(logs).includes("Secret project"));
 });
