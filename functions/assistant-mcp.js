@@ -6,7 +6,7 @@
 
 const { admitDirect, clientKeys, createInstanceLimiters } = require("./assistant-limits");
 const { COLLECTIONS } = require("./assistant-data");
-const { errorFields, logEvent } = require("./assistant-log");
+const { errorFields, errorKind, logEvent } = require("./assistant-log");
 const { LAST_USED_RESOLUTION_MS, SCOPES, grantLogId, movedUrl, urls, verifyAccessToken } = require("./assistant-oauth");
 const { ToolError } = require("./assistant-snapshot");
 const { createToolContext, prepareContext } = require("./assistant-tool-context");
@@ -128,8 +128,9 @@ function createMcpHandler(deps) {
         const out = noPhone(ctx);
         response = { content: [{ type: "text", text: out.text }], structuredContent: out.data };
       } else if (error instanceof ToolError) {
-        // The message can quote an event title, so only the outcome is logged.
+        // The message can quote an event title, so only its kind (quotes blanked) is logged.
         outcome = refused ? "rate_limited" : "tool_error";
+        failure = { errorKind: errorKind(error.message) };
         ctx.count(`errors.${tool.name}`);
         response = { content: [{ type: "text", text: error.message }], structuredContent: { error: error.message, ...error.data }, isError: true };
       } else {

@@ -288,14 +288,14 @@ const TOOLS = [
   {
     name: "explain_alarm",
     title: "Explain an event's alarms",
-    description: "Explains when an event's alarms ring and which setting decides each one (this occurrence, its recurring series, its calendar, the app default, or a travel plan), or why it has none. Travel alarms are shown by ring time and minutes before leaving; the arrival target (Arrive early) and trip length aren't shared. Name the event by key or by Google Calendar ids.",
+    description: "Explains when an event's alarms ring and which setting decides each one (this occurrence, its recurring series, its calendar, the app default, or a travel plan), or why it has none. Travel alarms are shown by ring time and minutes before leaving; the arrival target (Arrive early) and trip length aren't shared. Name the event by key or by Google Calendar ids; a series key explains its next occurrence.",
     inputSchema: eventInputs,
     annotations: READ,
     scope: "read",
     async handler(ctx, args) {
       const snapshot = await requireSnapshot(ctx);
       const now = ctx.now();
-      const resolved = resolveEvent(snapshot, args, { accountEmails: await accountEmails(ctx) });
+      const resolved = resolveEvent(snapshot, args, { accountEmails: await accountEmails(ctx), seriesMeansNext: true, now });
       const event = resolved.event;
       if (!event) {
         return result(`${basis(snapshot, now)}\nThat event isn't in what the phone shared. Either it is more than ${SNAPSHOT_WINDOW_DAYS} days away, on a calendar the app doesn't watch, filtered out (declined invitations or all-day events, depending on settings), or not on this phone. list_calendars shows which calendars ring.`, { found: false });
