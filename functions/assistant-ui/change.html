@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Always On Time — Change receipt</title>
+<style>
+  :root {
+    --bg: transparent;
+    --surface: #ffffff;
+    --surface-soft: #f5f6fa;
+    --border: rgba(15, 23, 42, 0.11);
+    --text: #111827;
+    --muted: #6b7280;
+    --accent: #3b5ccc;
+    --accent-soft: rgba(59, 92, 204, 0.12);
+    --amber: #b45309;
+    --amber-bg: rgba(245, 158, 11, 0.12);
+    --radius: 14px;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  :root[data-theme="dark"] {
+    --surface: #1e2028;
+    --surface-soft: #262934;
+    --border: rgba(255, 255, 255, 0.11);
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --accent: #8fa8ff;
+    --accent-soft: rgba(143, 168, 255, 0.16);
+    --amber: #fbbf24;
+    --amber-bg: rgba(251, 191, 36, 0.14);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .app-badge {
+    width: 30px; height: 30px; border-radius: 9px;
+    background: var(--accent); color: #fff;
+    display: grid; place-items: center; flex-shrink: 0;
+  }
+  :root[data-theme="dark"] .app-badge { color: #0f172a; }
+  .title { font-weight: 600; font-size: 15px; }
+  .event-block {
+    position: relative;
+    border-radius: 11px;
+    padding: 10px 12px 10px 14px;
+    background: var(--accent-soft);
+    margin-bottom: 14px;
+    overflow: hidden;
+  }
+  .event-stripe { position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--accent); }
+  .event-title { font-weight: 600; font-size: 14.5px; word-break: break-word; }
+  .event-sub { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+  .pill {
+    display: inline-block; margin-top: 7px;
+    background: var(--surface); color: var(--accent);
+    border-radius: 99px; padding: 3px 9px;
+    font-size: 11.5px; font-weight: 600;
+  }
+  .section-label {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.05em;
+    color: var(--muted); text-transform: uppercase; margin-bottom: 10px;
+  }
+  .timeline {
+    display: flex; align-items: flex-start; justify-content: space-between;
+    position: relative; padding: 6px 2px 4px; margin-bottom: 14px; gap: 8px;
+  }
+  .timeline::before {
+    content: ""; position: absolute; left: 10px; right: 10px; top: 13px;
+    height: 2px; background: var(--border);
+  }
+  .tl-node { position: relative; z-index: 1; text-align: center; min-width: 58px; }
+  .tl-node:first-child { text-align: left; }
+  .tl-node:last-child { text-align: right; }
+  .tl-dot {
+    width: 14px; height: 14px; border-radius: 99px;
+    border: 2px solid var(--muted); background: var(--surface);
+    display: inline-block; margin-bottom: 5px;
+  }
+  .tl-node.active .tl-dot {
+    border-color: var(--accent); background: var(--accent);
+    box-shadow: 0 0 0 4px var(--accent-soft);
+  }
+  .tl-time { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .tl-node.active .tl-time { color: var(--accent); }
+  .tl-cap { font-size: 11px; color: var(--muted); }
+  .rule-box {
+    background: var(--surface-soft); border-radius: 11px;
+    padding: 12px 14px; font-size: 14px; margin-bottom: 12px;
+  }
+  .match-row {
+    position: relative; border-radius: 10px;
+    padding: 8px 10px 8px 14px; margin-bottom: 6px;
+    background: var(--surface-soft);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    overflow: hidden;
+  }
+  .footer {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    border-top: 1px solid var(--border); padding-top: 12px; margin-top: 4px;
+  }
+  .status { font-size: 12.5px; color: var(--muted); }
+  .status.ok { color: var(--text); }
+  .status.ok span { color: var(--accent); font-weight: 700; }
+  .status.pending { color: var(--amber); }
+  .btn {
+    border: 0; border-radius: 9px; padding: 7px 14px;
+    font-size: 12.5px; font-weight: 600; cursor: pointer;
+    font-family: inherit;
+  }
+  .btn-tonal { background: var(--accent-soft); color: var(--accent); }
+  .btn-tonal:disabled { opacity: 0.55; cursor: default; }
+  .skeleton { color: var(--muted); font-size: 13px; padding: 8px 0; }
+</style>
+</head>
+<body>
+<div class="card" id="root">
+  <div class="skeleton">Updating alarms…</div>
+</div>
+<script>
+(function () {
+  const root = document.getElementById("root");
+  let state = { data: null, text: "", undone: false, busy: false, rpcId: 1 };
+
+  function setTheme(theme) {
+    document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+  }
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) setTheme("dark");
+
+  function post(msg) { try { window.parent.postMessage(msg, "*"); } catch (_) {} }
+  function notifySize() {
+    requestAnimationFrame(() => {
+      post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: Math.ceil(document.documentElement.scrollHeight) } });
+    });
+  }
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function appIcon() {
+    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("width", "17"); s.setAttribute("height", "17"); s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
+    s.setAttribute("stroke-width", "2"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
+    for (const d of ["M12 6v6l4 2", "M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z", "M5 3 2 6", "M22 6l-3-3"]) {
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path"); p.setAttribute("d", d); s.appendChild(p);
+    }
+    return s;
+  }
+
+  function renderRulePreview(data) {
+    const head = el("div", "header");
+    const badge = el("div", "app-badge"); badge.appendChild(appIcon()); head.appendChild(badge);
+    head.appendChild(el("div", "title", "Rule preview"));
+    root.appendChild(head);
+
+    root.appendChild(el("div", "rule-box", data.sentence || state.text || "Alarm rule preview"));
+
+    if (data.previewMode === "phone_only") {
+      root.appendChild(el("div", "event-sub", "Matching events will appear on your phone once the rule is turned on."));
+    } else if (Array.isArray(data.affected) && data.affected.length) {
+      root.appendChild(el("div", "section-label", `Matches ${data.affected.length} upcoming event${data.affected.length === 1 ? "" : "s"}`));
+      for (const item of data.affected.slice(0, 5)) {
+        const row = el("div", "match-row");
+        row.appendChild(el("div", "event-stripe"));
+        const info = el("div");
+        info.appendChild(el("div", "event-title", item.title || "Event"));
+        if (item.start) info.appendChild(el("div", "event-sub", item.start));
+        row.appendChild(info);
+        if (item.summary) row.appendChild(el("div", "event-sub", item.summary));
+        root.appendChild(row);
+      }
+    }
+
+    const foot = el("div", "footer");
+    foot.appendChild(el("div", "status", "Nothing changes until you say yes in chat."));
+    root.appendChild(foot);
+  }
+
+  function renderChange(data) {
+    const head = el("div", "header");
+    const badge = el("div", "app-badge"); badge.appendChild(appIcon()); head.appendChild(badge);
+    const heading = state.undone ? "Change undone"
+      : data.saved === false ? "Not saved yet"
+      : data.ruleId ? "Rule updated" : "Alarms updated";
+    head.appendChild(el("div", "title", heading));
+    root.appendChild(head);
+
+    const block = el("div", "event-block");
+    block.appendChild(el("div", "event-stripe"));
+    block.appendChild(el("div", "event-title", data.summary || state.text || "Alarm setting updated"));
+    if (data.seriesKey && !data.eventKey) {
+      block.appendChild(el("span", "pill", "Recurring series · all future events"));
+    }
+    root.appendChild(block);
+
+    if (Array.isArray(data.leadTimes) && data.leadTimes.length) {
+      root.appendChild(el("div", "section-label", "When they'll ring"));
+      const tl = el("div", "timeline");
+      const nowNode = el("div", "tl-node");
+      nowNode.appendChild(el("span", "tl-dot"));
+      nowNode.appendChild(el("div", "tl-time", "Now"));
+      nowNode.appendChild(el("div", "tl-cap", "Updated"));
+      tl.appendChild(nowNode);
+
+      const sorted = [...data.leadTimes].sort((a, b) => b - a);
+      for (const mins of sorted) {
+        const node = el("div", "tl-node active");
+        node.appendChild(el("span", "tl-dot"));
+        node.appendChild(el("div", "tl-time", mins === 0 ? "At start" : `${mins} min before`));
+        node.appendChild(el("div", "tl-cap", mins === 0 ? "Event start" : "Alarm"));
+        tl.appendChild(node);
+      }
+      root.appendChild(tl);
+    }
+
+    const foot = el("div", "footer");
+    const status = el("div", "status");
+    if (state.undone) {
+      status.className = "status ok";
+      status.append("Undone ");
+      status.appendChild(el("span", null, "✓"));
+    } else if (data.saved === false) {
+      status.className = "status pending";
+      status.textContent = "Waiting for your phone to connect";
+    } else if (data.appliedOnPhone) {
+      status.className = "status ok";
+      const target = Array.isArray(data.appliedOn) && data.appliedOn.length ? data.appliedOn[0] : "your phone";
+      status.append(`On ${target} `);
+      status.appendChild(el("span", null, "✓"));
+    } else {
+      status.className = "status pending";
+      status.textContent = "Saved · will apply when your phone is online";
+    }
+    foot.appendChild(status);
+
+    if (data.changeId && !state.undone && data.saved !== false) {
+      const undoBtn = el("button", "btn btn-tonal", state.busy ? "Undoing…" : "Undo");
+      undoBtn.disabled = state.busy;
+      undoBtn.addEventListener("click", () => {
+        state.busy = true;
+        render();
+        const id = ++state.rpcId;
+        state.undoRpcId = id;
+        post({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "undo", arguments: { changeId: data.changeId } } });
+      });
+      foot.appendChild(undoBtn);
+    }
+    root.appendChild(foot);
+  }
+
+  function render() {
+    root.textContent = "";
+    const data = state.data || {};
+    if (data.previewId) renderRulePreview(data);
+    else renderChange(data);
+    notifySize();
+  }
+
+  window.addEventListener("message", (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.id === 1 && msg.result) {
+      if (msg.result.hostContext?.theme) setTheme(msg.result.hostContext.theme);
+      post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+    }
+    if (state.undoRpcId && msg.id === state.undoRpcId) {
+      state.busy = false;
+      if (!msg.error && !msg.result?.isError) state.undone = true;
+      render();
+    }
+    if (msg.method === "ui/notifications/host-context-changed" && msg.params?.theme) {
+      setTheme(msg.params.theme);
+      if (state.data) render();
+    }
+    if (msg.method === "ui/notifications/tool-result") {
+      state.data = msg.params?.structuredContent || {};
+      state.text = (msg.params?.content || []).map((c) => c.text || "").join(" ").trim();
+      state.undone = false;
+      state.busy = false;
+      render();
+    }
+  });
+
+  post({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "ui/initialize",
+    params: { appInfo: { name: "always-on-time-change", version: "1.0.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" },
+  });
+})();
+</script>
+</body>
+</html>

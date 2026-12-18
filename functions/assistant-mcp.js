@@ -11,6 +11,7 @@ const { LAST_USED_RESOLUTION_MS, SCOPES, grantLogId, movedUrl, urls, verifyAcces
 const { ToolError } = require("./assistant-snapshot");
 const { createToolContext, prepareContext } = require("./assistant-tool-context");
 const { INSTRUCTIONS, TOOLS, noPhone } = require("./assistant-tools");
+const { MCP_APP_MIME, UI_RESOURCES, toolUiMeta } = require("./assistant-ui");
 const { day, week } = require("./assistant-usage");
 
 const SLOW_MS = 5000;
@@ -86,15 +87,32 @@ function createMcpHandler(deps) {
       { instructions: INSTRUCTIONS },
     );
     for (const tool of TOOLS) {
+      const _meta = toolUiMeta(tool.name);
       server.registerTool(tool.name, {
         title: tool.title,
         description: tool.description,
         inputSchema: tool.inputSchema,
         annotations: { title: tool.title, ...tool.annotations },
+        ...(_meta ? { _meta } : {}),
       }, async (args) => runTool(tool, createToolContext({
         db, uid: grant.uid, grant, origin: u.origin, now, sleep, messaging: deps.messaging, apns: deps.apns, logger, accountEmails: deps.accountEmails,
         demoUid: deps.demoUid,
       }), args ?? {}));
+    }
+    for (const resource of UI_RESOURCES) {
+      server.registerResource(
+        resource.name,
+        resource.uri,
+        { title: resource.title, description: resource.description, mimeType: MCP_APP_MIME },
+        async () => ({
+          contents: [{
+            uri: resource.uri,
+            mimeType: MCP_APP_MIME,
+            text: resource.html,
+            _meta: { ui: { prefersBorder: true } },
+          }],
+        }),
+      );
     }
     return server;
   }

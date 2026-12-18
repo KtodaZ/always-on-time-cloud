@@ -139,6 +139,7 @@ const TOOLS = [
           out.text += keywordNote(mode, keyword);
           if (!event) out.text += " That event isn't in what the phone shared yet, so it applies once the phone sees it.";
           out.data.eventKey = resolved.eventKey;
+          if (leadTimes) out.data.leadTimes = leadTimes;
         },
       };
     },
@@ -179,6 +180,7 @@ const TOOLS = [
         finish: (out) => {
           out.text += keywordNote(mode, keyword);
           out.data.seriesKey = resolved.seriesKey;
+          if (leadTimes) out.data.leadTimes = leadTimes;
         },
       };
     },
