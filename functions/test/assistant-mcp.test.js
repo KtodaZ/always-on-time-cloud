@@ -235,34 +235,28 @@ test("initialize carries the setup-first instructions and every tool is listed w
 });
 
 // Regression: "I missed the email saying to arrive 30 minutes early." Assistants offered a new
-// calendar field or a 30-minute event alarm instead of the app's existing Arrive early setting.
-test("instructions explain Arrive early: three times, app-wide scope, and what the connector can't do", () => {
+// calendar field or a 30-minute event alarm instead of the Arrive early arrival target.
+test("instructions explain Arrive early: three times, per-occurrence override, and app-wide default", () => {
   const { INSTRUCTIONS, TOOLS } = require("../assistant-tools");
   const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
   // The three separate times, and what "arrive early" means.
   assert.match(INSTRUCTIONS, /the event's start .*the arrival target .*the departure time/s);
-  assert.match(INSTRUCTIONS, /"Arrive 30 minutes early" means an arrival target 30 minutes before the start\. It is not an alarm 30 minutes before the start/);
-  // Scope as both apps implement it, and the connector's limits.
-  assert.match(INSTRUCTIONS, /Arrive early is one app-wide setting that applies to every trip\. There is no Arrive early for one occurrence or one recurring series/);
-  assert.match(INSTRUCTIONS, /can't read or change Arrive early at any scope/);
-  assert.match(INSTRUCTIONS, /moves the leave time of every other trip/);
+  assert.match(INSTRUCTIONS, /"Arrive 30 minutes early" means an arrival target 30 minutes before the start/);
+  // Per-occurrence arriveEarlyMinutes is supported via set_event_alarms; app-wide default stays in the app.
+  assert.match(INSTRUCTIONS, /arriveEarlyMinutes \(0 to 120, or null to inherit\) for one specific occurrence with set_event_alarms/);
   assert.match(INSTRUCTIONS, /open_in_app "travel"/);
-  assert.match(INSTRUCTIONS, /Never change an app-wide, calendar or series setting to satisfy a one-event request/);
-  assert.match(INSTRUCTIONS, /Don't offer an event alarm 30 minutes before the start, or a new calendar field, as the fix/);
-  assert.match(INSTRUCTIONS, /I missed the email saying to arrive 30 minutes early/);
+  assert.match(INSTRUCTIONS, /Don't substitute a 30-minute lead-time alarm or change other events' settings/);
   // Booking emails and advice-only requests.
   assert.match(INSTRUCTIONS, /Always On Time doesn't read email/);
   assert.match(INSTRUCTIONS, /email connector the user has authorized/);
-  assert.match(INSTRUCTIONS, /When the user only asks for advice, suggest a change and wait/);
-  // The train example: event stays at 6:00, leave time counts back from 5:30.
-  assert.match(INSTRUCTIONS, /Keep the event at 6:00 PM\. The arrival target is 5:30 PM, so the time to leave is 5:30 PM minus the trip/);
-  // Lead times are relative to the start and leave travel alone.
+  assert.match(INSTRUCTIONS, /When the user only asks for advice, suggest the change and wait/);
+  // Lead times vs per-occurrence arriveEarlyMinutes.
   assert.match(byName.set_event_alarms.description, /leadTimes count from the event start/);
-  assert.match(byName.set_event_alarms.description, /never change the travel plan/);
+  assert.match(byName.set_event_alarms.description, /arriveEarlyMinutes/);
   assert.match(byName.set_series_alarms.description, /never change the travel plan or Arrive early/);
   assert.match(byName.update_settings.description, /Arrive early, aren't here/);
   assert.match(byName.open_in_app.description, /"travel" opens the Getting there settings, including the app-wide Arrive early/);
-  // Documentation only: no travel tool or Arrive early setting was added.
+  // No separate travel tool or app-wide Arrive early setting was added.
   assert.equal(TOOLS.some((tool) => /travel|arriv/i.test(tool.name)), false);
   assert.equal(Object.keys(require("../assistant-settings").SETTINGS).some((key) => /arriv|travel/i.test(key)), false);
 });
@@ -1329,5 +1323,37 @@ test("MCP Apps inline cards: registers ui:// resources and attaches _meta.ui.res
       assert.ok(!/<script[^>]+src=/i.test(read.text), `${r.uri} must not load external scripts`);
       assert.ok(!/<link[^>]+href=/i.test(read.text), `${r.uri} must not load external stylesheets`);
     }
+  });
+});
+
+test("set_event_alarms supports per-occurrence arriveEarlyMinutes alone, combined with leadTimes, 0, null inherit, bounds, and undo", async () => {
+  const { handler, token, db } = setup();
+  await withServer(handler, async ({ call }) => {
+    // 1. Arrival-only write stores only arriveEarlyMinutes so the occurrence's alarms still inherit.
+    const set30 = await call(token, "set_event_alarms", { event: DENTIST, arriveEarlyMinutes: 30 });
+    assert.equal(set30.isError, undefined);
+    assert.equal(set30.structuredContent.arriveEarlyMinutes, 30);
+    assert.equal(db.documents.get(`accounts/alice/values/${DENTIST}`).payload, "{\"arriveEarlyMinutes\":30}");
+
+    // 2. Combined write with leadTimes keeps canonical field order (arriveEarlyMinutes last) and accepts 0.
+    const setZero = await call(token, "set_event_alarms", { event: DENTIST, leadTimes: [15], arriveEarlyMinutes: 0 });
+    assert.equal(setZero.isError, undefined);
+    assert.equal(db.documents.get(`accounts/alice/values/${DENTIST}`).payload, "{\"leadTimes\":[15],\"enabled\":true,\"arriveEarlyMinutes\":0}");
+
+    // 3. Clearing arriveEarlyMinutes with null preserves existing leadTimes.
+    const clearArrive = await call(token, "set_event_alarms", { event: DENTIST, arriveEarlyMinutes: null });
+    assert.equal(clearArrive.isError, undefined);
+    assert.equal(db.documents.get(`accounts/alice/values/${DENTIST}`).payload, "{\"leadTimes\":[15],\"enabled\":true}");
+
+    // 4. Undo restores arriveEarlyMinutes: 0.
+    const undone = await call(token, "undo", { changeId: clearArrive.structuredContent.changeId });
+    assert.equal(undone.isError, undefined);
+    assert.equal(db.documents.get(`accounts/alice/values/${DENTIST}`).payload, "{\"leadTimes\":[15],\"enabled\":true,\"arriveEarlyMinutes\":0}");
+
+    // 5. Out-of-range values (> 120 or < 0) are rejected.
+    const tooHigh = await call(token, "set_event_alarms", { event: DENTIST, arriveEarlyMinutes: 121 });
+    assert.equal(tooHigh.isError, true);
+    const negative = await call(token, "set_event_alarms", { event: DENTIST, arriveEarlyMinutes: -1 });
+    assert.equal(negative.isError, true);
   });
 });

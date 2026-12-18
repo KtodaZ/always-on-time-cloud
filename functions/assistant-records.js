@@ -342,7 +342,7 @@ function googleEventKeys(calendar, { eventId, recurringEventId, originalStartTim
 
 const OVERRIDE_FIELDS = [
   "leadTimes", "enabled", "volume", "vibrationPattern", "ignoreAllDay", "rsvpFilter", "addedLeadTimes", "travelLeadTimes",
-  "ringThroughDnd", "keywordExempt", "ringOptions",
+  "ringThroughDnd", "keywordExempt", "ringOptions", "arriveEarlyMinutes",
 ];
 const CALENDAR_FIELDS = ["selected", "overrides"];
 const LEAD_TIME_LISTS = new Set(["leadTimes", "addedLeadTimes", "travelLeadTimes"]);
@@ -381,6 +381,9 @@ function validateOverride(value) {
         break;
       case "volume":
         if (!Number.isInteger(item) || item < 0 || item > 100) throw new RecordError("volume must be 0-100");
+        break;
+      case "arriveEarlyMinutes":
+        if (!Number.isInteger(item) || item < 0 || item > 120) throw new RecordError("arriveEarlyMinutes must be 0-120");
         break;
       case "vibrationPattern":
       case "rsvpFilter":

@@ -109,37 +109,66 @@ const currentLeadMinutes = (event) => (event ? tidyLeadTimes(event.alarms.filter
 const modeInput = (reset) => z.enum(["set", "off", "reset"]).optional()
   .describe(`set (default; needs leadTimes), off (no alarms), or reset (follow the ${reset} settings again).`);
 
+const arriveEarlyInput = z.number().int().min(0).max(120).nullable()
+  .describe("Minutes to arrive before this event's start (0-120, e.g. 30 for check-in; 0 = arrive on time; null = use the app-wide Arrive early setting). Recalculates this trip's leave time and travel alarms without changing other trips.");
+
+function arriveEarlyText(minutes) {
+  if (minutes === null) return "use the app's Arrive early setting";
+  if (minutes === 0) return "arrive on time (0 min early)";
+  return `arrive ${minutes} min early`;
+}
+
+function applyArriveEarly(stored, arriveEarlyMinutes) {
+  const base = { ...asObject(stored) };
+  if (arriveEarlyMinutes === null) {
+    delete base.arriveEarlyMinutes;
+    return Object.keys(base).length ? base : null;
+  }
+  return { ...base, arriveEarlyMinutes };
+}
+
 const TOOLS = [
   writeTool({
     name: "set_event_alarms",
     title: "Set alarms for one event",
-    description: "Changes the alarms for one event occurrence only: set lead times, turn its alarms off, or reset it to follow its series, calendar and app settings. leadTimes count from the event start, not from an arrival target or leave time, and never change the travel plan: the arrival target (\"Arrive early\", app-wide and set in the app) and the travel alarms stay as they are. To arrive early for a trip, see the server instructions; don't use an alarm before the start instead. For every occurrence of a recurring event use set_series_alarms. Returns a changeId for confirm_change.",
-    inputSchema: { ...eventInputs, mode: modeInput("series/calendar/app"), leadTimes: leadTimesInput.optional(), ringOptions: ringOptionsInput.optional() },
+    description: "Changes the alarms or per-trip arrival target (arriveEarlyMinutes, 0-120 or null to inherit) for one event occurrence only: set lead times, turn its alarms off, reset it to follow its series/calendar/app settings, or set arriveEarlyMinutes alone without changing its other alarms. leadTimes count from the event start; arriveEarlyMinutes sets how early to arrive for this trip so the phone recalculates its departure time and travel alarms without affecting other trips. For every occurrence of a recurring event use set_series_alarms. Returns a changeId for confirm_change.",
+    inputSchema: { ...eventInputs, mode: modeInput("series/calendar/app"), leadTimes: leadTimesInput.optional(), ringOptions: ringOptionsInput.optional(), arriveEarlyMinutes: arriveEarlyInput.optional() },
     async plan(ctx, args) {
       const snapshot = await latestSnapshot(ctx);
       const resolved = resolveEvent(snapshot, args, { accountEmails: await accountEmails(ctx) });
       const event = resolved.event;
       const existingLeads = currentLeadMinutes(event);
-      const mode = modeOf(args, existingLeads);
+      const hasArriveEarly = args.arriveEarlyMinutes !== undefined;
+      const arrivalOnly = hasArriveEarly && args.mode === undefined && args.leadTimes === undefined && args.ringOptions === undefined;
+      const mode = arrivalOnly ? null : modeOf(args, existingLeads);
       if (event && event.start <= ctx.now()) throw new ToolError("That event has already started, so its alarms can't change.");
       const leadTimes = args.leadTimes ? tidyLeadTimes(args.leadTimes) : (mode === "set" && args.ringOptions !== undefined ? existingLeads : null);
       const label = event ? `${quoted(event.title)} (${formatTime(event.start, snapshot.timeZone)})` : "that event";
       let keyword = null;
+      const summary = arrivalOnly
+        ? `Set ${label} to ${arriveEarlyText(args.arriveEarlyMinutes)}`
+        : mode === "set"
+          ? `Set ${label} to ring ${leadTimesText(leadTimes)}${hasArriveEarly ? ` and ${arriveEarlyText(args.arriveEarlyMinutes)}` : ""}`
+          : mode === "off" ? `Turned off alarms for ${label}` : `Reset ${label} to follow its usual settings`;
       return {
         recordIds: [resolved.eventKey, SKIP_RECORD],
-        summary: mode === "set" ? `Set ${label} to ring ${leadTimesText(leadTimes)}`
-          : mode === "off" ? `Turned off alarms for ${label}` : `Reset ${label} to follow its usual settings`,
+        summary,
         build: (current) => {
+          const stored = parseStored(current[resolved.eventKey]);
+          if (arrivalOnly) {
+            return { [resolved.eventKey]: applyArriveEarly(stored, args.arriveEarlyMinutes) };
+          }
           keyword = accountSkipMatch(current, event?.title);
-          return {
-            [resolved.eventKey]: pastKeyword(nextOverride(parseStored(current[resolved.eventKey]), mode, leadTimes, currentLeadMinutes(event), args.ringOptions), mode, keyword),
-          };
+          let next = pastKeyword(nextOverride(stored, mode, leadTimes, currentLeadMinutes(event), args.ringOptions), mode, keyword);
+          if (hasArriveEarly && next !== null) next = applyArriveEarly(next, args.arriveEarlyMinutes);
+          return { [resolved.eventKey]: next };
         },
         finish: (out) => {
           out.text += keywordNote(mode, keyword);
           if (!event) out.text += " That event isn't in what the phone shared yet, so it applies once the phone sees it.";
           out.data.eventKey = resolved.eventKey;
           if (leadTimes) out.data.leadTimes = leadTimes;
+          if (hasArriveEarly) out.data.arriveEarlyMinutes = args.arriveEarlyMinutes;
         },
       };
     },
