@@ -1218,8 +1218,85 @@ test("a tool error logs its kind with quoted text, emails and numbers blanked", 
   });
   const kinds = logs.filter((entry) => entry.outcome === "tool_error").map((entry) => entry.errorKind);
   assert.deepEqual(kinds, [
-    "No event in the next # days on watched calendars has that key. Use find_events to look it up.",
+    "No upcoming event in what the phone shared has that key. The phone shares events through Sun, Nov #, #:# AM. Use find_ev",
     "No calendar named \"…\" on the phone. Call list_calendars to see them.",
   ]);
   assert.ok(!JSON.stringify(logs).includes("Secret project"));
+});
+
+test("council fixes: rejects made-up event keys, reports actual window and history, resolves rule calendar keys, normalizes NFC search and allows ringOptions-only updates", async () => {
+  const { handler, token, db } = setup();
+  // Seed a calendar color and an accented event title (decomposed NFD) plus a short 4-day window (iPhone-like).
+  const snapDoc = db.documents.get("accounts/alice/assistantSnapshots/11111111-1111-4111-8111-111111111111");
+  const payload = JSON.parse(snapDoc.payload);
+  payload.windowEnd = T0 + 4 * 24 * HOUR;
+  payload.calendars[0].color = "#4285f4";
+  payload.calendars[1].color = "not-a-color";
+  payload.events.push({
+    eventKey: `e_${"9".repeat(64)}`,
+    seriesKey: `s_${"9".repeat(64)}`,
+    calendarKey: WORK,
+    title: "Cafe\u0301 catchup",
+    start: T0 + 5 * HOUR,
+    end: T0 + 6 * HOUR,
+    allDay: false,
+    recurring: false,
+    rsvp: "ACCEPTED",
+    alarms: [{ at: T0 + 5 * HOUR - 10 * 60000, kind: "lead", minutes: 10, source: "calendar", status: "on" }],
+  });
+  snapDoc.payload = JSON.stringify(payload);
+
+  await withServer(handler, async ({ call }) => {
+    // 1. Made-up full e_ key is rejected when snapshot exists, while Google IDs beyond window still work.
+    const fakeKey = `e_${"f".repeat(64)}`;
+    const badWrite = await call(token, "set_event_alarms", { event: fakeKey, leadTimes: [15] });
+    assert.equal(badWrite.isError, true);
+    assert.match(badWrite.text, /get_alarm_history/);
+    assert.ok(!badWrite.text.includes("next 30 days"));
+    assert.equal(db.documents.has(`accounts/alice/values/${fakeKey}`), false);
+
+    // 2. explain_alarm on missing Google event uses actual 4-day window and mentions get_alarm_history.
+    const missing = await call(token, "explain_alarm", { googleCalendarId: "alex@example.com", googleEventId: "ended-event-123" });
+    assert.equal(missing.structuredContent.found, false);
+    assert.match(missing.text, /get_alarm_history/);
+    assert.ok(!missing.text.includes("more than 30 days"));
+
+    // 3. preview_rule resolves short calendar key to full key and rejects unknown calendar key.
+    const shortCal = WORK.slice(0, 14);
+    const previewOk = await call(token, "preview_rule", {
+      operation: "create",
+      rule: { when: [{ type: "on_calendar", calendarKey: shortCal }], then: { type: "add_ring", minutes: 20 } },
+    });
+    assert.equal(previewOk.isError, undefined);
+    assert.match(previewOk.text, /Work/);
+    const previewBad = await call(token, "preview_rule", {
+      operation: "create",
+      rule: { when: [{ type: "on_calendar", calendarKey: "c_deadbeef1234" }], then: { type: "add_ring", minutes: 20 } },
+    });
+    assert.equal(previewBad.isError, true);
+
+    // 4. NFC vs NFD search matches accented titles.
+    const accented = await call(token, "find_events", { query: "caf\u00e9" });
+    assert.equal(accented.structuredContent.total, 1);
+    assert.equal(accented.structuredContent.events[0].calendarColor, "#4285F4");
+
+    // 5. Calendar color normalized on list_calendars; invalid color omitted.
+    const cals = await call(token, "list_calendars");
+    assert.equal(cals.structuredContent.calendars[0].color, "#4285F4");
+    assert.equal("color" in cals.structuredContent.calendars[1], false);
+
+    // 6. ringOptions-only update preserves existing leadTimes without requiring leadTimes to be resent.
+    const labeled = await call(token, "set_event_alarms", {
+      event: DENTIST,
+      ringOptions: { 30: { label: "Extra time to prepare", style: "notification" } },
+    });
+    assert.equal(labeled.isError, undefined);
+    const saved = JSON.parse(db.documents.get(`accounts/alice/values/${DENTIST}`).payload);
+    assert.deepEqual(saved.leadTimes, [30]);
+    assert.deepEqual(saved.ringOptions, { 30: { label: "Extra time to prepare", style: "notification" } });
+
+    // 7. Dead smartSnoozeSuggestions setting is not accepted.
+    const dead = await call(token, "update_settings", { settings: { smartSnoozeSuggestions: true } });
+    assert.equal(dead.isError, true);
+  });
 });

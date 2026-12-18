@@ -16,7 +16,7 @@ const {
 } = require("./assistant-settings");
 const {
   ToolError, basedOn, basis, calendarName, cleanText, formatTime, isoLocal, minutesLabel, parseTime, quoted,
-  resolveCalendar, resolveEvent, searchEvents, shortKey,
+  resolveCalendar, resolveEvent, searchEvents, shortKey, windowNote,
 } = require("./assistant-snapshot");
 const {
   accountEmails, hasPlus, latestSnapshot, requireSnapshot, result,
@@ -61,11 +61,13 @@ function alarmView(alarm, snapshot) {
 }
 
 function eventView(event, snapshot) {
+  const cal = snapshot.calendars.find((item) => item.key && item.key === event.calendarKey);
   return {
     eventKey: event.eventKey,
     seriesKey: event.seriesKey,
     calendarKey: event.calendarKey,
-    calendar: calendarName(snapshot, event.calendarKey),
+    calendar: cal?.name || null,
+    ...(cal?.color ? { calendarColor: cal.color } : {}),
     title: event.title,
     start: isoLocal(event.start, snapshot.timeZone),
     end: Number.isFinite(event.end) ? isoLocal(event.end, snapshot.timeZone) : null,
@@ -94,11 +96,6 @@ const SOURCE_TEXT = {
 };
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-
-/** "The phone shares events through Tue, Nov 3, 9:00 AM." from the window the phone reported. */
-const windowNote = (snapshot) => (snapshot.windowEnd
-  ? `The phone shares events through ${formatTime(snapshot.windowEnd, snapshot.timeZone)}.`
-  : `The phone shares events up to ${SNAPSHOT_WINDOW_DAYS} days ahead.`);
 
 function durationMinutes(event) {
   return Number.isFinite(event.end) && event.end > event.start ? Math.round((event.end - event.start) / 60000) : null;
@@ -298,7 +295,7 @@ const TOOLS = [
       const resolved = resolveEvent(snapshot, args, { accountEmails: await accountEmails(ctx), seriesMeansNext: true, now });
       const event = resolved.event;
       if (!event) {
-        return result(`${basis(snapshot, now)}\nThat event isn't in what the phone shared. Either it is more than ${SNAPSHOT_WINDOW_DAYS} days away, on a calendar the app doesn't watch, filtered out (declined invitations or all-day events, depending on settings), or not on this phone. list_calendars shows which calendars ring.`, { found: false });
+        return result(`${basis(snapshot, now)}\nThat event isn't in what the phone shared. ${windowNote(snapshot)} Events that have already ended aren't in the upcoming list — call get_alarm_history to see whether an alarm rang, was snoozed, dismissed, or missed. Otherwise it may be beyond that window, on a calendar the app doesn't watch, or filtered out (declined invitations or all-day events, depending on settings). list_calendars shows which calendars ring.`, { found: false });
       }
       const ruleIds = [...new Set([...(event.silencedByRules ?? []), ...event.alarms.flatMap(a => a.ruleIds ?? [])])];
       const ruleKey = id => id.startsWith("r_") ? id : `r_${id}`;
@@ -372,6 +369,7 @@ const TOOLS = [
           key: calendar.key, name: calendar.name || null, accountType: calendar.accountType, watched: calendar.watched,
           leadTimes: calendar.leadTimes, enabled: calendar.enabled, rsvpFilter: calendar.rsvpFilter,
           includeAllDay: calendar.includeAllDay, ringsThroughDoNotDisturb: ringsThrough(calendar), changeable: Boolean(calendar.key),
+          ...(calendar.color ? { color: calendar.color } : {}),
         })),
       });
     },

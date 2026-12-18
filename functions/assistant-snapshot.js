@@ -6,6 +6,7 @@
 // Titles, calendar names and device labels are third-party text (anyone can send an invitation),
 // so normalizeSnapshot cleans them before any tool shows them, and text output quotes titles.
 
+const { SNAPSHOT_WINDOW_DAYS } = require("./assistant-data");
 const {
   RecordError, googleCalendarCandidates, googleEventKeys, isCalendarKey, isEventKey, isSeriesKey,
 } = require("./assistant-records");
@@ -158,6 +159,7 @@ const keyOr = (test, value) => (test(value) ? value : null);
 const finite = (value) => (Number.isFinite(value) ? value : null);
 const intList = (value) => (Array.isArray(value) ? value.filter(Number.isInteger) : null);
 const optionalBool = (value) => (typeof value === "boolean" ? value : null);
+const hexColor = (value) => (typeof value === "string" && /^#[0-9A-Fa-f]{6}$/.test(value.trim()) ? value.trim().toUpperCase() : null);
 
 function normalizeAlarm(alarm) {
   return {
@@ -192,6 +194,7 @@ function normalizeEvent(event) {
 function normalizeCalendar(calendar) {
   // Phones send the storage value (not_declined); older builds sent the enum name (NOT_DECLINED).
   const rsvpFilter = typeof calendar.rsvpFilter === "string" ? oneOf(RSVP_FILTERS, calendar.rsvpFilter.toLowerCase()) : null;
+  const color = hexColor(calendar.color);
   return {
     key: keyOr(isCalendarKey, calendar.key),
     name: cleanText(calendar.name),
@@ -201,6 +204,7 @@ function normalizeCalendar(calendar) {
     enabled: optionalBool(calendar.enabled),
     rsvpFilter,
     includeAllDay: optionalBool(calendar.includeAllDay),
+    ...(color ? { color } : {}),
   };
 }
 
@@ -254,6 +258,13 @@ const basedOn = (snapshot) => ({
   publishedAt: isoLocal(snapshot.publishedAt, snapshot.timeZone),
 });
 
+/** "The phone shares events through Tue, Nov 3, 9:00 AM." from the window the phone reported. */
+function windowNote(snapshot) {
+  return snapshot?.windowEnd
+    ? `The phone shares events through ${formatTime(snapshot.windowEnd, snapshot.timeZone)}.`
+    : `The phone shares events up to ${SNAPSHOT_WINDOW_DAYS} days ahead.`;
+}
+
 function calendarName(snapshot, key) {
   return snapshot.calendars.find((calendar) => calendar.key && calendar.key === key)?.name || null;
 }
@@ -275,7 +286,9 @@ function matchKey(items, field, ref, prefix) {
  */
 function resolveCalendar(snapshot, ref, { accountEmails = [] } = {}) {
   if (typeof ref !== "string" || ref.trim() === "") throw new ToolError("calendar is required");
-  const text = ref.trim();
+  const trimmed = ref.trim();
+  const keyMatch = trimmed.match(/(?:^|[^A-Za-z0-9_])(c_[A-Fa-f0-9]{8,})(?![A-Za-z0-9_])/);
+  const text = keyMatch ? keyMatch[1].toLowerCase() : trimmed;
   const calendars = snapshot?.calendars ?? [];
   if (/^c_[a-f0-9]+$/i.test(text)) {
     const { keys } = matchKey(calendars, "key", text, "c_");
@@ -350,8 +363,8 @@ function resolveEvent(snapshot, args, { accountEmails = [], needOccurrence = tru
       const event = events.find((item) => item.eventKey === keys[0]);
       return { eventKey: event.eventKey, seriesKey: event.seriesKey ?? null, calendarKey: event.calendarKey ?? null, event, recurring: Boolean(event.recurring) };
     }
-    if (isEventKey(ref)) return { eventKey: ref, seriesKey: null, calendarKey: null, event: null, recurring: null };
-    throw new ToolError("No event in the next 30 days on watched calendars has that key. Use find_events to look it up.");
+    if (!snapshot && isEventKey(ref)) return { eventKey: ref, seriesKey: null, calendarKey: null, event: null, recurring: null };
+    throw new ToolError(`No upcoming event in what the phone shared has that key. ${windowNote(snapshot)} Use find_events to look it up, pass Google Calendar ids (googleCalendarId and googleEventId) for events beyond that window, or call get_alarm_history if the event already ended.`);
   }
   if (!hasGoogleIds(args)) {
     throw new ToolError("Name the event with its key from find_events or list_upcoming_alarms (event), or with its Google Calendar ids (googleCalendarId and googleEventId).");
@@ -378,12 +391,12 @@ function resolveEvent(snapshot, args, { accountEmails = [], needOccurrence = tru
   return { ...keys, calendarKey, event: bySeries[0] && !needOccurrence ? bySeries[0] : null, recurring };
 }
 
-/** Case-insensitive title search: every word of the query must appear. */
+/** Case-insensitive title search: every word of the query must appear (Unicode NFC-normalized). */
 function searchEvents(events, query) {
-  const words = String(query ?? "").toLowerCase().split(/\s+/).filter(Boolean);
+  const words = String(query ?? "").normalize("NFC").toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return events;
   return events.filter((event) => {
-    const title = String(event.title ?? "").toLowerCase();
+    const title = String(event.title ?? "").normalize("NFC").toLowerCase();
     return words.every((word) => title.includes(word));
   });
 }
@@ -414,4 +427,5 @@ module.exports = {
   searchEvents,
   shortKey,
   validTimeZone,
+  windowNote,
 };
