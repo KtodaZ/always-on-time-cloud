@@ -1300,3 +1300,34 @@ test("council fixes: rejects made-up event keys, reports actual window and histo
     assert.equal(dead.isError, true);
   });
 });
+
+test("MCP Apps inline cards: registers ui:// resources and attaches _meta.ui.resourceUri to mapped tools", async () => {
+  const { handler, token } = setup();
+  await withServer(handler, async ({ rpc }) => {
+    const tools = (await rpc(token, "tools/list")).body.result.tools;
+    const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
+    assert.equal(byName.list_upcoming_alarms._meta?.ui?.resourceUri, "ui://always-on-time/events.html");
+    assert.equal(byName.find_events._meta?.ui?.resourceUri, "ui://always-on-time/events.html");
+    assert.equal(byName.set_event_alarms._meta?.ui?.resourceUri, "ui://always-on-time/change.html");
+    assert.equal(byName.preview_rule._meta?.ui?.resourceUri, "ui://always-on-time/change.html");
+    assert.equal(byName.get_status._meta?.ui?.resourceUri, "ui://always-on-time/doctor.html");
+    assert.equal(byName.get_settings._meta, undefined);
+
+    const listed = (await rpc(token, "resources/list")).body.result.resources;
+    const uris = listed.map((r) => r.uri).sort();
+    assert.deepEqual(uris, [
+      "ui://always-on-time/change.html",
+      "ui://always-on-time/doctor.html",
+      "ui://always-on-time/events.html",
+    ]);
+    for (const r of listed) {
+      assert.equal(r.mimeType, "text/html;profile=mcp-app");
+      const read = (await rpc(token, "resources/read", { uri: r.uri })).body.result.contents[0];
+      assert.equal(read.mimeType, "text/html;profile=mcp-app");
+      assert.equal(read._meta?.ui?.prefersBorder, true);
+      assert.match(read.text, /<!DOCTYPE html>/);
+      assert.ok(!/<script[^>]+src=/i.test(read.text), `${r.uri} must not load external scripts`);
+      assert.ok(!/<link[^>]+href=/i.test(read.text), `${r.uri} must not load external stylesheets`);
+    }
+  });
+});

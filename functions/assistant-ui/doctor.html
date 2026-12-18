@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Always On Time — Connection diagnostics</title>
+<style>
+  :root {
+    --bg: transparent;
+    --surface: #ffffff;
+    --surface-soft: #f5f6fa;
+    --border: rgba(15, 23, 42, 0.11);
+    --text: #111827;
+    --muted: #6b7280;
+    --accent: #3b5ccc;
+    --accent-soft: rgba(59, 92, 204, 0.12);
+    --ok: #15803d;
+    --ok-bg: rgba(22, 163, 74, 0.09);
+    --amber: #b45309;
+    --amber-bg: rgba(245, 158, 11, 0.12);
+    --radius: 14px;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  :root[data-theme="dark"] {
+    --surface: #1e2028;
+    --surface-soft: #262934;
+    --border: rgba(255, 255, 255, 0.11);
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --accent: #8fa8ff;
+    --accent-soft: rgba(143, 168, 255, 0.16);
+    --ok: #4ade80;
+    --ok-bg: rgba(74, 222, 128, 0.12);
+    --amber: #fbbf24;
+    --amber-bg: rgba(251, 191, 36, 0.14);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg); color: var(--text);
+    font-family: var(--font); font-size: 14px; line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .app-badge {
+    width: 28px; height: 28px; border-radius: 8px;
+    background: var(--accent); color: #fff;
+    display: grid; place-items: center; flex-shrink: 0;
+  }
+  :root[data-theme="dark"] .app-badge { color: #0f172a; }
+  .title { font-weight: 600; font-size: 15px; }
+  .sub { font-size: 12px; color: var(--muted); }
+  .phone-box {
+    display: flex; align-items: center; gap: 12px;
+    background: var(--surface-soft);
+    border-radius: 11px;
+    padding: 11px 12px;
+    margin-bottom: 12px;
+  }
+  .phone-icon {
+    width: 34px; height: 34px; border-radius: 9px;
+    background: var(--surface); border: 1px solid var(--border);
+    display: grid; place-items: center; color: var(--muted); flex-shrink: 0;
+  }
+  .phone-name { font-weight: 600; font-size: 14px; }
+  .phone-sub { font-size: 12px; color: var(--muted); }
+  .checks { margin: 0 0 12px; }
+  .check-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 7px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+  }
+  .check-row:last-child { border-bottom: 0; }
+  .check-label { color: var(--muted); }
+  .val-ok { color: var(--ok); font-weight: 500; }
+  .val-warn { color: var(--amber); font-weight: 500; }
+  .val-muted { color: var(--muted); }
+  .diag {
+    border-radius: 11px; padding: 11px 13px; margin-bottom: 12px;
+    font-size: 13px;
+  }
+  .diag.warn { background: var(--amber-bg); }
+  .diag.ok { background: var(--ok-bg); }
+  .diag-title { font-weight: 600; margin-bottom: 3px; }
+  .diag.warn .diag-title { color: var(--amber); }
+  .diag.ok .diag-title { color: var(--ok); }
+  .diag-body { color: var(--text); font-size: 12.5px; }
+  .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .btn {
+    border: 0; border-radius: 9px; padding: 8px 14px;
+    font-size: 13px; font-weight: 600; cursor: pointer; font-family: inherit;
+  }
+  .btn-primary { background: var(--accent); color: #fff; }
+  :root[data-theme="dark"] .btn-primary { color: #0f172a; }
+  .btn-tonal { background: var(--accent-soft); color: var(--accent); }
+  .btn-link { background: transparent; color: var(--accent); padding: 8px 6px; }
+  .btn:disabled { opacity: 0.55; cursor: default; }
+  .skeleton { color: var(--muted); font-size: 13px; padding: 8px 0; }
+</style>
+</head>
+<body>
+<div class="card" id="root">
+  <div class="skeleton">Checking your phone…</div>
+</div>
+<script>
+(function () {
+  const root = document.getElementById("root");
+  let state = { data: null, busy: false, rpcId: 1 };
+
+  function setTheme(theme) {
+    document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+  }
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) setTheme("dark");
+
+  function post(msg) { try { window.parent.postMessage(msg, "*"); } catch (_) {} }
+  function notifySize() {
+    requestAnimationFrame(() => {
+      post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: Math.ceil(document.documentElement.scrollHeight) } });
+    });
+  }
+  function openLink(url) {
+    post({ jsonrpc: "2.0", id: ++state.rpcId, method: "ui/open-link", params: { url } });
+  }
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function icon(paths, size) {
+    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("width", String(size || 16)); s.setAttribute("height", String(size || 16)); s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("fill", "none"); s.setAttribute("stroke", "currentColor");
+    s.setAttribute("stroke-width", "2"); s.setAttribute("stroke-linecap", "round"); s.setAttribute("stroke-linejoin", "round");
+    for (const d of paths) {
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path"); p.setAttribute("d", d); s.appendChild(p);
+    }
+    return s;
+  }
+
+  function render() {
+    root.textContent = "";
+    const data = state.data || {};
+    const conn = data.connection || {};
+    const devices = Array.isArray(data.devices) ? data.devices : [];
+    const primary = devices[0] || null;
+    const healthy = Boolean(conn.healthy ?? (primary && conn.state === "healthy"));
+    const stateCode = conn.state || (primary ? "healthy" : "noPhone");
+
+    const header = el("div", "header");
+    const badge = el("div", "app-badge");
+    badge.appendChild(icon(["M12 6v6l4 2", "M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z"], 16));
+    header.appendChild(badge);
+    const hWrap = el("div");
+    hWrap.appendChild(el("div", "title", "Connection check"));
+    hWrap.appendChild(el("div", "sub", "Checked just now"));
+    header.appendChild(hWrap);
+    root.appendChild(header);
+
+    const phoneBox = el("div", "phone-box");
+    const pIcon = el("div", "phone-icon");
+    pIcon.appendChild(icon(["M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z", "M12 18h.01"], 17));
+    phoneBox.appendChild(pIcon);
+    const pText = el("div");
+    pText.appendChild(el("div", "phone-name", primary?.model || primary?.name || "No phone found"));
+    const pSubLines = [];
+    if (conn.snapshotAge) pSubLines.push(`Last check-in ${conn.snapshotAge}`);
+    else if (!primary) pSubLines.push("Never checked in with this account");
+    if (conn.account) pSubLines.push(`Account ${conn.account}`);
+    pText.appendChild(el("div", "phone-sub", pSubLines.join(" · ") || "Waiting for phone"));
+    phoneBox.appendChild(pText);
+    root.appendChild(phoneBox);
+
+    const checks = el("div", "checks");
+    const rows = [
+      ["Assistant connected", "✓ Connected", "val-ok"],
+      ["Phone signed in", primary ? `✓ ${primary.model || primary.name || "Signed in"}` : "• No phone found", primary ? "val-ok" : "val-warn"],
+      ["Phone answering now", !primary ? "—" : healthy ? "✓ Yes" : "• Not answering", !primary ? "val-muted" : healthy ? "val-ok" : "val-warn"],
+      ["Calendar copy", conn.snapshotAge ? (healthy ? `✓ ${conn.snapshotAge}` : `• ${conn.snapshotAge}`) : "—", !conn.snapshotAge ? "val-muted" : healthy ? "val-ok" : "val-warn"],
+    ];
+    for (const [label, val, cls] of rows) {
+      const r = el("div", "check-row");
+      r.appendChild(el("span", "check-label", label));
+      r.appendChild(el("span", cls, val));
+      checks.appendChild(r);
+    }
+    root.appendChild(checks);
+
+    const diag = el("div", healthy ? "diag ok" : "diag warn");
+    const diagTitle = healthy ? "✓ Everything is working"
+      : stateCode === "noPhone" || stateCode === "signedOut" ? "• No phone is signed in to this account"
+      : "• Your phone isn't answering right now";
+    const diagBody = healthy ? "Your phone answered and its copy of your events is up to date."
+      : conn.summary || "Open Always On Time on your phone to refresh or sign in with the same account.";
+    diag.appendChild(el("div", "diag-title", diagTitle));
+    diag.appendChild(el("div", "diag-body", diagBody));
+    root.appendChild(diag);
+
+    const actions = el("div", "actions");
+    if (stateCode === "noPhone" || stateCode === "signedOut") {
+      const openAcct = el("button", "btn btn-primary", "Open Account & sync");
+      openAcct.addEventListener("click", () => openLink("https://alwaysontime.zombit.io/open/account"));
+      actions.appendChild(openAcct);
+    } else {
+      const again = el("button", healthy ? "btn btn-tonal" : "btn btn-primary", state.busy ? "Checking…" : "Check again");
+      again.disabled = state.busy;
+      again.addEventListener("click", () => {
+        state.busy = true;
+        render();
+        const id = ++state.rpcId;
+        state.checkRpcId = id;
+        post({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "get_status", arguments: {} } });
+      });
+      actions.appendChild(again);
+      if (!healthy) {
+        const openApp = el("button", "btn btn-link", "Open Always On Time");
+        openApp.addEventListener("click", () => openLink("https://alwaysontime.zombit.io/open/home"));
+        actions.appendChild(openApp);
+      }
+    }
+    root.appendChild(actions);
+    notifySize();
+  }
+
+  window.addEventListener("message", (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.id === 1 && msg.result) {
+      if (msg.result.hostContext?.theme) setTheme(msg.result.hostContext.theme);
+      post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+    }
+    if (state.checkRpcId && msg.id === state.checkRpcId) {
+      state.busy = false;
+      if (msg.result?.structuredContent) state.data = msg.result.structuredContent;
+      render();
+    }
+    if (msg.method === "ui/notifications/host-context-changed" && msg.params?.theme) {
+      setTheme(msg.params.theme);
+      if (state.data) render();
+    }
+    if (msg.method === "ui/notifications/tool-result") {
+      state.data = msg.params?.structuredContent || {};
+      state.busy = false;
+      render();
+    }
+  });
+
+  post({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "ui/initialize",
+    params: { appInfo: { name: "always-on-time-doctor", version: "1.0.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" },
+  });
+})();
+</script>
+</body>
+</html>

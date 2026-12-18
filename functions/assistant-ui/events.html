@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Always On Time — Your events</title>
+<style>
+  :root {
+    --bg: transparent;
+    --surface: #ffffff;
+    --surface-soft: #f5f6fa;
+    --border: rgba(15, 23, 42, 0.11);
+    --text: #111827;
+    --muted: #6b7280;
+    --accent: #3b5ccc;
+    --accent-soft: rgba(59, 92, 204, 0.11);
+    --amber: #b45309;
+    --amber-bg: rgba(245, 158, 11, 0.12);
+    --chip-bg: #ffffff;
+    --chip-border: rgba(15, 23, 42, 0.12);
+    --radius: 14px;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  :root[data-theme="dark"] {
+    --surface: #1e2028;
+    --surface-soft: #262934;
+    --border: rgba(255, 255, 255, 0.11);
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+    --accent: #8fa8ff;
+    --accent-soft: rgba(143, 168, 255, 0.16);
+    --amber: #fbbf24;
+    --amber-bg: rgba(251, 191, 36, 0.14);
+    --chip-bg: rgba(255, 255, 255, 0.06);
+    --chip-border: rgba(255, 255, 255, 0.12);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.4;
+    -webkit-font-smoothing: antialiased;
+  }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .header-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .app-badge {
+    width: 30px; height: 30px; border-radius: 9px;
+    background: var(--accent); color: #fff;
+    display: grid; place-items: center; flex-shrink: 0;
+  }
+  :root[data-theme="dark"] .app-badge { color: #0f172a; }
+  .title { font-weight: 600; font-size: 15px; letter-spacing: -0.01em; }
+  .sub { font-size: 12px; color: var(--muted); }
+  .sub.stale { color: var(--amber); }
+  .next-ring {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--surface-soft);
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 13px;
+    margin-bottom: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .next-ring strong { font-weight: 600; }
+  .paused-banner {
+    background: var(--amber-bg);
+    color: var(--amber);
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    margin-bottom: 12px;
+  }
+  .day-head {
+    display: flex; align-items: center; gap: 6px;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.05em;
+    color: var(--muted); text-transform: uppercase;
+    margin: 14px 0 8px;
+  }
+  .day-head:first-of-type { margin-top: 4px; }
+  .day-dot { width: 5px; height: 5px; border-radius: 99px; background: var(--accent); }
+  .event-block {
+    position: relative;
+    border-radius: 11px;
+    padding: 10px 12px 10px 14px;
+    margin-bottom: 8px;
+    background: var(--surface-soft);
+    overflow: hidden;
+  }
+  .event-stripe {
+    position: absolute; left: 0; top: 0; bottom: 0; width: 4px;
+    background: var(--accent);
+  }
+  .event-meta {
+    font-size: 12px; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .event-title {
+    font-weight: 600; font-size: 14px; margin: 2px 0 8px;
+    word-break: break-word;
+  }
+  .alarms { display: flex; flex-wrap: wrap; gap: 6px; }
+  .alarm-chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--chip-bg);
+    border: 1px solid var(--chip-border);
+    border-radius: 9px;
+    padding: 5px 9px;
+    font-variant-numeric: tabular-nums;
+  }
+  .alarm-chip .bell { color: var(--accent); display: inline-flex; }
+  .alarm-time { font-weight: 600; font-size: 12.5px; line-height: 1.2; }
+  .alarm-sub { font-size: 11px; color: var(--muted); line-height: 1.2; }
+  .no-alarm {
+    display: inline-block;
+    font-size: 12px; color: var(--muted);
+    border: 1px dashed var(--chip-border);
+    border-radius: 8px; padding: 4px 8px;
+  }
+  .empty {
+    background: var(--surface-soft);
+    border-radius: 12px;
+    padding: 22px 16px;
+    text-align: center;
+  }
+  .empty h3 { margin: 10px 0 4px; font-size: 15px; font-weight: 600; }
+  .empty p { margin: 0; font-size: 12.5px; color: var(--muted); }
+  .btn {
+    border: 0; border-radius: 9px; padding: 7px 12px;
+    font-size: 12.5px; font-weight: 600; cursor: pointer;
+    font-family: inherit;
+  }
+  .btn-primary { background: var(--accent); color: #fff; }
+  :root[data-theme="dark"] .btn-primary { color: #0f172a; }
+  .btn-link { background: transparent; color: var(--accent); padding: 4px 6px; }
+  .btn-soft { background: var(--accent-soft); color: var(--accent); margin-top: 10px; }
+  .more-row { text-align: center; margin-top: 6px; }
+  .skeleton { color: var(--muted); font-size: 13px; padding: 8px 0; }
+</style>
+</head>
+<body>
+<div class="card" id="root">
+  <div class="skeleton">Loading your events…</div>
+</div>
+<script>
+(function () {
+  const root = document.getElementById("root");
+  const FALLBACK_COLORS = ["#3b5ccc", "#2e7d5b", "#0f766e", "#7c3aed", "#b45309"];
+  const COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
+  let state = { data: null, expanded: false, rpcId: 1 };
+
+  function setTheme(theme) {
+    document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+  }
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) setTheme("dark");
+
+  function post(msg) {
+    try { window.parent.postMessage(msg, "*"); } catch (_) {}
+  }
+  function notifySize() {
+    requestAnimationFrame(() => {
+      const h = Math.ceil(document.documentElement.scrollHeight);
+      post({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: h } });
+    });
+  }
+  function openLink(url) {
+    post({ jsonrpc: "2.0", id: ++state.rpcId, method: "ui/open-link", params: { url } });
+  }
+  function callTool(name, args) {
+    post({ jsonrpc: "2.0", id: ++state.rpcId, method: "tools/call", params: { name, arguments: args || {} } });
+  }
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text != null) node.textContent = text;
+    return node;
+  }
+  function svg(paths, size) {
+    const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    s.setAttribute("width", String(size || 16));
+    s.setAttribute("height", String(size || 16));
+    s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("fill", "none");
+    s.setAttribute("stroke", "currentColor");
+    s.setAttribute("stroke-width", "2");
+    s.setAttribute("stroke-linecap", "round");
+    s.setAttribute("stroke-linejoin", "round");
+    for (const d of paths) {
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("d", d);
+      s.appendChild(p);
+    }
+    return s;
+  }
+  function appIcon() {
+    return svg(["M12 6v6l4 2", "M12 21a8 8 0 1 0 0-16 8 8 0 0 0 0 16Z", "M5 3 2 6", "M22 6l-3-3"], 17);
+  }
+  function bellIcon() {
+    return svg(["M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9", "M13.73 21a2 2 0 0 1-3.46 0"], 13);
+  }
+  function emptyIllustration() {
+    const wrap = document.createElement("div");
+    wrap.innerHTML = '<svg width="86" height="58" viewBox="0 0 86 58" fill="none" aria-hidden="true">' +
+      '<circle cx="28" cy="33" r="14" stroke="#3b5ccc" stroke-width="3.2" fill="#e8edff"/>' +
+      '<path d="M28 25v8l5 3" stroke="#3b5ccc" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<path d="M16 19l-4-3M40 19l4-3" stroke="#3b5ccc" stroke-width="2.8" stroke-linecap="round"/>' +
+      '<rect x="44" y="16" width="28" height="28" rx="6" fill="#ede9fe" stroke="#7c3aed" stroke-width="2.2"/>' +
+      '<rect x="44" y="16" width="28" height="9" rx="4" fill="#7c3aed"/>' +
+      '<circle cx="67" cy="40" r="6" fill="#16a34a"/>' +
+      '<path d="M64.5 40l1.8 1.8 3.2-3.6" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<circle cx="74" cy="14" r="4.5" fill="#f59e0b"/>' +
+      '</svg>';
+    return wrap;
+  }
+
+  function hexToTint(hex) {
+    const dark = document.documentElement.dataset.theme === "dark";
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r},${g},${b},${dark ? 0.14 : 0.08})`;
+  }
+  function colorFor(calName, explicit) {
+    if (explicit && COLOR_RE.test(explicit)) return explicit;
+    let hash = 0;
+    const key = String(calName || "default");
+    for (let i = 0; i < key.length; i++) hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0;
+    return FALLBACK_COLORS[Math.abs(hash) % FALLBACK_COLORS.length];
+  }
+  function fmtClock(iso) {
+    if (!iso) return "";
+    const m = String(iso).match(/T(\d{2}):(\d{2})/);
+    if (!m) return String(iso);
+    let h = parseInt(m[1], 10);
+    const min = m[2];
+    const ampm = h >= 12 ? "PM" : "AM";
+    h = h % 12 || 12;
+    return `${h}:${min} ${ampm}`;
+  }
+  function fmtDay(iso) {
+    if (!iso) return "Upcoming";
+    const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return "Upcoming";
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+  }
+  function leadLabel(alarm) {
+    if (alarm.label) return alarm.label;
+    if (alarm.kind === "travel") return alarm.minutes ? `${alarm.minutes} min before leaving` : "Time to leave";
+    if (!alarm.minutes) return "At start";
+    if (alarm.minutes % 60 === 0 && alarm.minutes >= 60) {
+      const h = alarm.minutes / 60;
+      return `${h} hr before`;
+    }
+    return `${alarm.minutes} min before`;
+  }
+
+  function normalizeEvents(data) {
+    if (Array.isArray(data.events)) return data.events;
+    if (Array.isArray(data.alarms)) {
+      const map = new Map();
+      for (const a of data.alarms) {
+        const key = a.eventKey || `${a.eventTitle || ""}|${a.eventStart || a.at}`;
+        if (!map.has(key)) {
+          map.set(key, {
+            title: a.eventTitle || "Event",
+            start: a.eventStart || a.at,
+            end: null,
+            calendar: a.calendar || null,
+            calendarColor: a.calendarColor || null,
+            alarms: [],
+          });
+        }
+        map.get(key).alarms.push(a);
+      }
+      return [...map.values()];
+    }
+    return [];
+  }
+
+  function render() {
+    root.textContent = "";
+    const data = state.data || {};
+    const device = data.basedOn?.device || "your phone";
+    const builtAt = data.basedOn?.builtAt || null;
+    const conn = data.connection || null;
+    const isProblem = Boolean(data.error && !data.basedOn) || conn?.state === "noPhone" || conn?.state === "signedOut";
+    const isStale = conn?.state === "stale" || conn?.state === "unresponsive";
+
+    const header = el("div", "header");
+    const left = el("div", "header-left");
+    const badge = el("div", "app-badge");
+    badge.appendChild(appIcon());
+    left.appendChild(badge);
+    const titleWrap = el("div");
+    titleWrap.appendChild(el("div", "title", "Your events"));
+    const subText = isProblem ? "Can't reach a phone yet"
+      : builtAt ? `From ${device} · as of ${fmtClock(builtAt)}` : `From ${device}`;
+    titleWrap.appendChild(el("div", isStale ? "sub stale" : "sub", subText));
+    left.appendChild(titleWrap);
+    header.appendChild(left);
+    if (isStale) {
+      const refreshBtn = el("button", "btn btn-link", "Open app to refresh");
+      refreshBtn.addEventListener("click", () => openLink("https://alwaysontime.zombit.io/open/home"));
+      header.appendChild(refreshBtn);
+    }
+    root.appendChild(header);
+
+    if (isProblem) {
+      const box = el("div", "empty");
+      box.appendChild(el("h3", null, "No phone is signed in to this account"));
+      const msg = conn?.account
+        ? `Open Always On Time on your phone and sign in as ${conn.account}. Your events show up here as soon as it connects.`
+        : "Open Always On Time on your phone and sign in with the same account.";
+      box.appendChild(el("p", null, msg));
+      const openBtn = el("button", "btn btn-primary", "Open Always On Time");
+      openBtn.style.marginTop = "12px";
+      openBtn.addEventListener("click", () => openLink("https://alwaysontime.zombit.io/open/account"));
+      box.appendChild(openBtn);
+      root.appendChild(box);
+      notifySize();
+      return;
+    }
+
+    if (data.paused && data.paused !== "on") {
+      root.appendChild(el("div", "paused-banner", `Alarms are ${data.paused}`));
+    }
+
+    const events = normalizeEvents(data);
+    const activeAlarms = events.flatMap((e) => (e.alarms || []).filter((a) => a.status === "on"));
+    if (activeAlarms.length) {
+      activeAlarms.sort((a, b) => (a.atMillis || 0) - (b.atMillis || 0));
+      const next = activeAlarms[0];
+      const bar = el("div", "next-ring");
+      bar.appendChild(bellIcon());
+      const span = document.createElement("span");
+      span.append("Next ring ");
+      span.appendChild(el("strong", null, fmtClock(next.at)));
+      bar.appendChild(span);
+      root.appendChild(bar);
+    }
+
+    if (!events.length) {
+      const box = el("div", "empty");
+      box.appendChild(emptyIllustration());
+      box.appendChild(el("h3", null, "Nothing else scheduled"));
+      box.appendChild(el("p", null, "No upcoming alarms on your watched calendars in this window."));
+      root.appendChild(box);
+      notifySize();
+      return;
+    }
+
+    const limit = state.expanded ? events.length : 6;
+    const shown = events.slice(0, limit);
+    let lastDay = null;
+    for (const ev of shown) {
+      const day = fmtDay(ev.start);
+      if (day !== lastDay) {
+        const dh = el("div", "day-head");
+        dh.appendChild(el("span", "day-dot"));
+        dh.appendChild(document.createTextNode(day));
+        root.appendChild(dh);
+        lastDay = day;
+      }
+      const hex = colorFor(ev.calendar, ev.calendarColor);
+      const block = el("div", "event-block");
+      block.style.background = hexToTint(hex);
+      const stripe = el("div", "event-stripe");
+      stripe.style.background = hex;
+      block.appendChild(stripe);
+
+      const timeStr = ev.allDay ? "All day"
+        : ev.end ? `${fmtClock(ev.start)} – ${fmtClock(ev.end)}` : fmtClock(ev.start);
+      const meta = el("div", "event-meta", ev.calendar ? `${timeStr} · ${ev.calendar}` : timeStr);
+      block.appendChild(meta);
+      block.appendChild(el("div", "event-title", ev.title || "Untitled event"));
+
+      const alarmsWrap = el("div", "alarms");
+      const onAlarms = (ev.alarms || []).filter((a) => a.status === "on");
+      if (!onAlarms.length) {
+        const quietText = ev.skippedByKeyword ? `Skipped (${ev.skippedByKeyword})`
+          : ev.silencedByRules?.length ? "Silenced by rule" : "No alarm";
+        alarmsWrap.appendChild(el("span", "no-alarm", quietText));
+      } else {
+        for (const a of onAlarms) {
+          const chip = el("div", "alarm-chip");
+          const b = el("span", "bell");
+          b.appendChild(bellIcon());
+          chip.appendChild(b);
+          const col = el("div");
+          col.appendChild(el("div", "alarm-time", fmtClock(a.at)));
+          col.appendChild(el("div", "alarm-sub", leadLabel(a)));
+          chip.appendChild(col);
+          alarmsWrap.appendChild(chip);
+        }
+      }
+      block.appendChild(alarmsWrap);
+      root.appendChild(block);
+    }
+
+    if (events.length > limit) {
+      const row = el("div", "more-row");
+      const btn = el("button", "btn btn-soft", `Show ${events.length - limit} more`);
+      btn.addEventListener("click", () => { state.expanded = true; render(); });
+      row.appendChild(btn);
+      root.appendChild(row);
+    }
+    notifySize();
+  }
+
+  window.addEventListener("message", (event) => {
+    const msg = event.data;
+    if (!msg || typeof msg !== "object") return;
+    if (msg.id === 1 && msg.result) {
+      if (msg.result.hostContext?.theme) setTheme(msg.result.hostContext.theme);
+      post({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+    }
+    if (msg.method === "ui/notifications/host-context-changed" && msg.params?.theme) {
+      setTheme(msg.params.theme);
+      if (state.data) render();
+    }
+    if (msg.method === "ui/notifications/tool-result") {
+      state.data = msg.params?.structuredContent || {};
+      state.expanded = false;
+      render();
+    }
+  });
+
+  post({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "ui/initialize",
+    params: { appInfo: { name: "always-on-time-events", version: "1.0.0" }, appCapabilities: {}, protocolVersion: "2026-01-26" },
+  });
+})();
+</script>
+</body>
+</html>
