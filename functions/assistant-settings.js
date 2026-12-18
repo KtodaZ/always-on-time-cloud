@@ -72,7 +72,6 @@ const SETTINGS = {
   alertType: setting("alert_type", "Alert type"),
   snoozeMinutes: setting("snooze_duration_minutes", "Snooze length (minutes)"),
   maxSnoozes: setting("max_snoozes", "Maximum snoozes"),
-  smartSnoozeSuggestions: setting("smart_snooze_suggestions", "Smart snooze suggestions"),
   respectDoNotDisturb: setting("respect_dnd", "Respect Do Not Disturb"),
   overrideSystemVolume: setting("override_system_volume", "Override system volume"),
   ignoreAllDayEvents: setting("ignore_all_day_events", "Skip all-day events"),

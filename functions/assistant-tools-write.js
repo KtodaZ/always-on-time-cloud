@@ -94,10 +94,12 @@ function keywordNote(mode, keyword) {
   return "";
 }
 
-function modeOf(args) {
+function modeOf(args, existingLeadTimes = null) {
   const mode = args.mode ?? "set";
-  if (args.ringOptions !== undefined && (mode !== "set" || !args.leadTimes)) throw new ToolError("ringOptions need leadTimes in set mode.");
-  if (mode === "set" && !args.leadTimes) throw new ToolError("Give leadTimes to set, or use mode \"off\" or \"reset\".");
+  if (args.ringOptions !== undefined && mode !== "set") throw new ToolError("ringOptions only apply in set mode.");
+  if (mode === "set" && !args.leadTimes && !(args.ringOptions !== undefined && existingLeadTimes?.length)) {
+    throw new ToolError("Give leadTimes to set, or use mode \"off\" or \"reset\".");
+  }
   if (mode !== "set" && args.leadTimes) throw new ToolError(`leadTimes only apply with mode "set".`);
   return mode;
 }
@@ -114,12 +116,13 @@ const TOOLS = [
     description: "Changes the alarms for one event occurrence only: set lead times, turn its alarms off, or reset it to follow its series, calendar and app settings. leadTimes count from the event start, not from an arrival target or leave time, and never change the travel plan: the arrival target (\"Arrive early\", app-wide and set in the app) and the travel alarms stay as they are. To arrive early for a trip, see the server instructions; don't use an alarm before the start instead. For every occurrence of a recurring event use set_series_alarms. Returns a changeId for confirm_change.",
     inputSchema: { ...eventInputs, mode: modeInput("series/calendar/app"), leadTimes: leadTimesInput.optional(), ringOptions: ringOptionsInput.optional() },
     async plan(ctx, args) {
-      const mode = modeOf(args);
       const snapshot = await latestSnapshot(ctx);
       const resolved = resolveEvent(snapshot, args, { accountEmails: await accountEmails(ctx) });
       const event = resolved.event;
+      const existingLeads = currentLeadMinutes(event);
+      const mode = modeOf(args, existingLeads);
       if (event && event.start <= ctx.now()) throw new ToolError("That event has already started, so its alarms can't change.");
-      const leadTimes = args.leadTimes ? tidyLeadTimes(args.leadTimes) : null;
+      const leadTimes = args.leadTimes ? tidyLeadTimes(args.leadTimes) : (mode === "set" && args.ringOptions !== undefined ? existingLeads : null);
       const label = event ? `${quoted(event.title)} (${formatTime(event.start, snapshot.timeZone)})` : "that event";
       let keyword = null;
       return {
@@ -151,7 +154,6 @@ const TOOLS = [
       leadTimes: leadTimesInput.optional(), ringOptions: ringOptionsInput.optional(),
     },
     async plan(ctx, args) {
-      const mode = modeOf(args);
       const snapshot = await latestSnapshot(ctx);
       const resolved = resolveEvent(snapshot, args, { accountEmails: await accountEmails(ctx), needOccurrence: false });
       if (!resolved.seriesKey) throw new ToolError("That event isn't in what the phone shared, so its series is unknown. Use find_events, or Google Calendar ids (googleCalendarId and googleEventId).");
@@ -159,7 +161,9 @@ const TOOLS = [
         throw new ToolError("That event doesn't repeat; use set_event_alarms for it.");
       }
       const sample = resolved.event ?? snapshot?.events.find((item) => item.seriesKey === resolved.seriesKey) ?? null;
-      const leadTimes = args.leadTimes ? tidyLeadTimes(args.leadTimes) : null;
+      const existingLeads = currentLeadMinutes(sample);
+      const mode = modeOf(args, existingLeads);
+      const leadTimes = args.leadTimes ? tidyLeadTimes(args.leadTimes) : (mode === "set" && args.ringOptions !== undefined ? existingLeads : null);
       const label = sample ? `every ${quoted(sample.title)}` : "that recurring event";
       let keyword = null;
       return {
@@ -193,18 +197,23 @@ const TOOLS = [
         .describe("true for this calendar's alarms to ring with sound during Do Not Disturb while Respect Do Not Disturb is on; false to keep them silent then. Android only."),
     },
     async plan(ctx, args) {
-      const { watched, leadTimes, useAppDefaultLeadTimes, rsvpFilter, ringThroughDoNotDisturb } = args;
-      if ([watched, leadTimes, useAppDefaultLeadTimes, rsvpFilter, ringThroughDoNotDisturb].every((value) => value === undefined)) {
-        throw new ToolError("Say what to change: watched, leadTimes, useAppDefaultLeadTimes, rsvpFilter or ringThroughDoNotDisturb.");
+      const { watched, leadTimes, useAppDefaultLeadTimes, rsvpFilter, ringThroughDoNotDisturb, ringOptions } = args;
+      if ([watched, leadTimes, useAppDefaultLeadTimes, rsvpFilter, ringThroughDoNotDisturb, ringOptions].every((value) => value === undefined)) {
+        throw new ToolError("Say what to change: watched, leadTimes, ringOptions, useAppDefaultLeadTimes, rsvpFilter or ringThroughDoNotDisturb.");
       }
-      if (args.ringOptions !== undefined && !leadTimes) throw new ToolError("Include leadTimes with ringOptions.");
       if (leadTimes && useAppDefaultLeadTimes) throw new ToolError("Use either leadTimes or useAppDefaultLeadTimes, not both.");
+      if (ringOptions !== undefined && useAppDefaultLeadTimes) throw new ToolError("Use either ringOptions or useAppDefaultLeadTimes, not both.");
       const snapshot = await latestSnapshot(ctx);
       const { calendar, key } = resolveCalendar(snapshot, args.calendar, { accountEmails: await accountEmails(ctx) });
+      const effectiveLeadTimes = leadTimes ?? (ringOptions !== undefined && calendar?.leadTimes?.length ? tidyLeadTimes(calendar.leadTimes) : null);
+      if (ringOptions !== undefined && !effectiveLeadTimes?.length) {
+        throw new ToolError("Include leadTimes with ringOptions when the calendar has no lead times yet.");
+      }
       const name = calendar?.name ? quoted(calendar.name) : "that calendar";
       const parts = [];
       if (watched !== undefined) parts.push(watched ? "watched" : "not watched");
       if (leadTimes) parts.push(`ringing ${leadTimesText(tidyLeadTimes(leadTimes))}`);
+      else if (ringOptions !== undefined) parts.push("updated ring labels/styles");
       if (useAppDefaultLeadTimes) parts.push("using the app's default lead times");
       if (rsvpFilter) parts.push(`invitations: ${rsvpFilter.replace(/_/g, " ")}`);
       if (ringThroughDoNotDisturb === true) {
@@ -220,8 +229,8 @@ const TOOLS = [
           // Fields this server doesn't know (from a newer app) stay as they are.
           const stored = asObject(parseStored(current[key]));
           const overrides = { ...asObject(stored.overrides) };
-          if (leadTimes) overrides.leadTimes = leadTimes;
-          if (args.ringOptions !== undefined) overrides.ringOptions = args.ringOptions;
+          if (effectiveLeadTimes) overrides.leadTimes = effectiveLeadTimes;
+          if (ringOptions !== undefined) overrides.ringOptions = ringOptions;
           if (useAppDefaultLeadTimes) { delete overrides.leadTimes; delete overrides.ringOptions; }
           if (rsvpFilter) overrides.rsvpFilter = rsvpFilter;
           // Only true is stored; off is no override, as the app writes it.

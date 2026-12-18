@@ -12,6 +12,7 @@ const {
 } = require("./assistant-records");
 const { parseStored } = require("./assistant-settings");
 const {
+  accountEmails,
   latestSnapshot,
   applyChange,
   result,
@@ -22,6 +23,7 @@ const {
   cleanText,
   quoted,
   isoLocal,
+  resolveCalendar,
 } = require("./assistant-snapshot");
 const {
   preview,
@@ -383,7 +385,18 @@ const TOOLS = [
         throw new ToolError("At most 30 rules are allowed.");
       if (["create", "edit"].includes(args.operation) !== !!args.rule)
         throw new ToolError("Supply rule only for create or edit.");
-      if (args.rule) args.rule = { ...args.rule, when: tidyConditions(args.rule.when) };
+      if (args.rule) {
+        const emails = args.rule.when.some((c) => c.type === "on_calendar") ? await accountEmails(ctx) : [];
+        const resolvedWhen = args.rule.when.map((c) => {
+          if (c.type !== "on_calendar") return c;
+          const resolved = resolveCalendar(snapshot, c.calendarKey, { accountEmails: emails });
+          if (!resolved.calendar) {
+            throw new ToolError("No calendar on the phone has that key. Call list_calendars to see them.");
+          }
+          return { ...c, calendarKey: resolved.key };
+        });
+        args.rule = { ...args.rule, when: tidyConditions(resolvedWhen) };
+      }
       let rule =
         args.operation === "delete"
           ? null
