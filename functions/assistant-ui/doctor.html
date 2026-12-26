@@ -145,12 +145,23 @@
     return s;
   }
 
+  function ageText(minutes) {
+    if (!Number.isFinite(minutes)) return null;
+    if (minutes < 1) return "just now";
+    if (minutes < 60) return `${minutes} min ago`;
+    if (minutes < 1440) return `${Math.floor(minutes / 60)} hr ago`;
+    const days = Math.floor(minutes / 1440);
+    return days === 1 ? "1 day ago" : `${days} days ago`;
+  }
+
   function render() {
     root.textContent = "";
     const data = state.data || {};
     const conn = data.connection || {};
-    const devices = Array.isArray(data.devices) ? data.devices : [];
-    const primary = devices[0] || null;
+    const phones = (Array.isArray(data.phones) ? data.phones : []).filter((phone) => phone.signedIn);
+    const primary = phones[0] || null;
+    const copyAge = ageText(conn.snapshotAgeMinutes);
+    const appOnly = Boolean(primary && !primary.canReceiveMessages && primary.platform === "ios");
     const healthy = Boolean(conn.healthy ?? (primary && conn.state === "healthy"));
     const stateCode = conn.state || (primary ? "healthy" : "noPhone");
 
@@ -169,11 +180,11 @@
     pIcon.appendChild(icon(["M7 2h10a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Z", "M12 18h.01"], 17));
     phoneBox.appendChild(pIcon);
     const pText = el("div");
-    pText.appendChild(el("div", "phone-name", primary?.model || primary?.name || "No phone found"));
+    pText.appendChild(el("div", "phone-name", primary?.name || "No phone found"));
     const pSubLines = [];
-    if (conn.snapshotAge) pSubLines.push(`Last check-in ${conn.snapshotAge}`);
+    if (copyAge) pSubLines.push(`Last check-in ${copyAge}`);
     else if (!primary) pSubLines.push("Never checked in with this account");
-    if (conn.account) pSubLines.push(`Account ${conn.account}`);
+    if (data.account?.label) pSubLines.push(`Account ${data.account.label}`);
     pText.appendChild(el("div", "phone-sub", pSubLines.join(" · ") || "Waiting for phone"));
     phoneBox.appendChild(pText);
     root.appendChild(phoneBox);
@@ -181,9 +192,11 @@
     const checks = el("div", "checks");
     const rows = [
       ["Assistant connected", "✓ Connected", "val-ok"],
-      ["Phone signed in", primary ? `✓ ${primary.model || primary.name || "Signed in"}` : "• No phone found", primary ? "val-ok" : "val-warn"],
-      ["Phone answering now", !primary ? "—" : healthy ? "✓ Yes" : "• Not answering", !primary ? "val-muted" : healthy ? "val-ok" : "val-warn"],
-      ["Calendar copy", conn.snapshotAge ? (healthy ? `✓ ${conn.snapshotAge}` : `• ${conn.snapshotAge}`) : "—", !conn.snapshotAge ? "val-muted" : healthy ? "val-ok" : "val-warn"],
+      ["Phone signed in", primary ? `✓ ${primary.name || "Signed in"}` : "• No phone found", primary ? "val-ok" : "val-warn"],
+      appOnly
+        ? ["Assistant changes", "Apply when the app is open", "val-muted"]
+        : ["Phone answering now", !primary ? "—" : healthy ? "✓ Yes" : "• Not answering", !primary ? "val-muted" : healthy ? "val-ok" : "val-warn"],
+      ["Calendar copy", copyAge ? (healthy ? `✓ ${copyAge}` : `• ${copyAge}`) : "—", !copyAge ? "val-muted" : healthy ? "val-ok" : "val-warn"],
     ];
     for (const [label, val, cls] of rows) {
       const r = el("div", "check-row");
@@ -196,9 +209,12 @@
     const diag = el("div", healthy ? "diag ok" : "diag warn");
     const diagTitle = healthy ? "✓ Everything is working"
       : stateCode === "noPhone" || stateCode === "signedOut" ? "• No phone is signed in to this account"
+      : appOnly ? "• Your iPhone hasn't checked in recently"
       : "• Your phone isn't answering right now";
-    const diagBody = healthy ? "Your phone answered and its copy of your events is up to date."
-      : conn.summary || "Open Always On Time on your phone to refresh or sign in with the same account.";
+    const diagBody = healthy && appOnly ? "Your iPhone's copy of your events is up to date. Changes made here apply when Always On Time is open on it."
+      : healthy ? "Your phone is connected and its copy of your events is up to date."
+      : appOnly ? "Close Always On Time on your iPhone, open it again, then check again."
+      : "Open Always On Time on your phone to refresh or sign in with the same account.";
     diag.appendChild(el("div", "diag-title", diagTitle));
     diag.appendChild(el("div", "diag-body", diagBody));
     root.appendChild(diag);

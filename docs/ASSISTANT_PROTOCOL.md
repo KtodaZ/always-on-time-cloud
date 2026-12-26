@@ -370,7 +370,8 @@ echoes a `publish` push's `aot.requestId`. `204`.
    sync), writes its device document with its push token (an FCM token on Android; an APNs token,
    its environment and `deviceKeyHash` on iOS), and publishes a snapshot.
 3. The assistant's first call runs `test_connection`: the server sends `ping` to each device,
-   then waits for `lastPing.id` to match (an iPhone's extension records it through the Device API).
+   then waits for `lastPing.id` to match (an iPhone's extension records it through the Device API). An iPhone that registered without an
+   APNs token gets no `ping`; a snapshot it published in the last 10 minutes confirms setup instead.
 4. Revoking the last grant (from the app, the assistant, or account deletion) sets `connected`
    false and deletes `assistantSnapshots`, `assistantDevices` and `assistantActivity`. Phones that
    see the flag turn false delete their own device and snapshot documents too.

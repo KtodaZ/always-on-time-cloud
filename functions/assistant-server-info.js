@@ -16,7 +16,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const z = require("zod");
 
-const SERVER_VERSION = "1.1.0";
+const SERVER_VERSION = "1.1.1";
 
 const short = (text) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
