@@ -101,7 +101,7 @@ function formatWeeklySummary(days) {
   if (slow) parts.push(`${number(slow)} slow`);
   const setup = total.setupTests ?? {};
   const setupRuns = sum(setup);
-  if (setupRuns) parts.push(`setup test ${percent(setup.received ?? 0, setupRuns)} ok`);
+  if (setupRuns) parts.push(`setup test ${percent((setup.received ?? 0) + (setup.sharing ?? 0), setupRuns)} ok`);
   const confirms = total.confirms ?? {};
   const confirmRuns = sum(confirms);
   if (confirmRuns) parts.push(`${percent(confirms.confirmed ?? 0, confirmRuns)} of confirmations applied`);

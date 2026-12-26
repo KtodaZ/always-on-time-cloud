@@ -297,3 +297,52 @@ test("the app's own undo doesn't wait for the phone to confirm", async () => {
   assert.equal(undone.data.delivery, undefined);
   assert.equal(waited, 0);
 });
+
+test("an iPhone without a push registration confirms setup by having shared its alarms just now", async () => {
+  const tool = (name) => TOOLS.find((item) => item.name === name);
+  const share = (env, id, publishedAt) => env.db.documents.set(`accounts/alice/assistantSnapshots/${id}`, {
+    schemaVersion: 1, publishedAt: new Date(publishedAt), payload: JSON.stringify({ device: "iPhone", timeZone: "UTC", calendars: [], events: [] }),
+  });
+  const context = (env) => {
+    env.db.documents.set("oauthGrants/g1", { uid: "alice", setupConfirmedAt: null });
+    return toolContext(env);
+  };
+
+  // An old copy doesn't confirm anything: the user is told how to share a new one.
+  const stale = setup({ devices: ["oldIphone"] });
+  share(stale, OLD_IPHONE, T0 - 11 * 60 * 1000);
+  const old = await tool("test_connection").handler(context(stale), {});
+  assert.equal(old.data.outcome, "unreachable");
+  assert.equal(old.data.setupConfirmed, false);
+  assert.match(old.text, /open it again, then run this test again/);
+  assert.equal(stale.db.documents.get("oauthGrants/g1").setupConfirmedAt, null);
+
+  const env = setup({ devices: ["oldIphone"] });
+  share(env, OLD_IPHONE, T0 - 60 * 1000);
+  const ctx = context(env);
+  const tested = await tool("test_connection").handler(ctx, {});
+  assert.equal(tested.data.outcome, "sharing");
+  assert.deepEqual([tested.data.received, tested.data.sharing, tested.data.cannotReceive], [[], ["iPhone 15"], ["iPhone 15"]]);
+  assert.match(tested.text, /changes apply when Always On Time is open on it\.\nSetup is confirmed\./);
+  assert.ok(env.db.documents.get("oauthGrants/g1").setupConfirmedAt instanceof Date);
+  assert.equal(tested.data.connection.healthy, true);
+  assert.deepEqual(tested.data.phones.map((phone) => [phone.name, phone.signedIn, phone.canReceiveMessages]), [["iPhone 15", true, false]]);
+  const status = await tool("get_status").handler(ctx, {});
+  assert.equal(status.data.setupConfirmed, true);
+  assert.match(status.text, /gets changes when Always On Time is open on it/);
+
+  // A copy left by an iPhone that is no longer on the account counts for nothing.
+  const other = setup({ devices: ["oldIphone"] });
+  share(other, IPHONE, T0);
+  assert.equal((await tool("test_connection").handler(context(other), {})).data.outcome, "unreachable");
+
+  // An Android phone still has to answer its message, however new its copy is.
+  const android = setup({ devices: ["android"] });
+  share(android, ANDROID, T0);
+  let clock = T0;
+  android.deps.now = () => clock;
+  android.deps.sleep = async (ms) => { clock += ms; };
+  const silent = await tool("test_connection").handler(context(android), { waitSeconds: 2 });
+  assert.equal(silent.data.outcome, "noAnswer");
+  assert.equal(silent.data.setupConfirmed, false);
+});

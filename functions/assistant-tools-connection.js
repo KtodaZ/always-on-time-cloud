@@ -19,7 +19,7 @@ const {
   canMessage, hasPlus, latestSnapshot, names, noPhone, noPhoneNow, phoneSignedOutHelp, push, result, sleepUntil, trace,
 } = require("./assistant-tool-context");
 const { changeIdInput } = require("./assistant-tools-write");
-const { accountLabel, checkPhone, describeConnection, problem, recordProbe } = require("./assistant-health");
+const { FRESH_MS, accountLabel, checkPhone, describeConnection, problem, recordProbe } = require("./assistant-health");
 const { serverInfo } = require("./assistant-server-info");
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
@@ -46,6 +46,30 @@ function appliedTracker(ctx) {
   };
 }
 
+/** Structured facts about each phone on the account, and any that left only a copy behind. */
+function describePhones(ctx, { devices, snapshot: latest }, times) {
+  const timeZone = latest?.timeZone ?? "UTC";
+  const ids = new Set([...devices.map((device) => device.id), ...times.map((item) => item.deviceId)]);
+  return [...ids].map((id) => {
+    const device = devices.find((item) => item.id === id) ?? { id };
+    const isLatest = latest?.deviceId === id;
+    const shared = isLatest ? latest.builtAt : times.find((item) => item.deviceId === id)?.publishedAt ?? null;
+    const signedIn = devices.some((item) => item.id === id);
+    return {
+      deviceId: id,
+      shortId: id.slice(0, 8),
+      name: cleanText(device.deviceName, 100) || (isLatest ? latest.device : null) || "phone",
+      platform: device.platform === "android" || device.platform === "ios" ? device.platform : null,
+      appVersion: cleanText(device.appVersion, 40) || null,
+      capabilities: Array.isArray(device.capabilities) ? device.capabilities.filter((item) => CAPABILITIES.includes(item)) : [],
+      signedIn,
+      canReceiveMessages: signedIn && canMessage(ctx, device),
+      lastSharedAt: shared ? isoLocal(shared, timeZone) : null,
+      lastSharedMillis: shared,
+    };
+  });
+}
+
 const TOOLS = [
   {
     name: "get_status",
@@ -65,25 +89,7 @@ const TOOLS = [
       const latest = health.snapshot;
       const now = ctx.now();
       const timeZone = latest?.timeZone ?? "UTC";
-      const ids = new Set([...devices.map((device) => device.id), ...times.map((item) => item.deviceId)]);
-      const phones = [...ids].map((id) => {
-        const device = devices.find((item) => item.id === id) ?? { id };
-        const isLatest = latest?.deviceId === id;
-        const shared = isLatest ? latest.builtAt : times.find((item) => item.deviceId === id)?.publishedAt ?? null;
-        const signedIn = devices.some((item) => item.id === id);
-        return {
-          deviceId: id,
-          shortId: id.slice(0, 8),
-          name: cleanText(device.deviceName, 100) || (isLatest ? latest.device : null) || "phone",
-          platform: device.platform === "android" || device.platform === "ios" ? device.platform : null,
-          appVersion: cleanText(device.appVersion, 40) || null,
-          capabilities: Array.isArray(device.capabilities) ? device.capabilities.filter((item) => CAPABILITIES.includes(item)) : [],
-          signedIn,
-          canReceiveMessages: signedIn && canMessage(ctx, device),
-          lastSharedAt: shared ? isoLocal(shared, timeZone) : null,
-          lastSharedMillis: shared,
-        };
-      });
+      const phones = describePhones(ctx, health, times);
       const setupConfirmed = Boolean(ctx.grant.setupConfirmedAt);
       const connection = describeConnection(ctx, health);
       const server = serverInfo();
@@ -111,7 +117,7 @@ const TOOLS = [
         const shared = phone.lastSharedMillis ? `last shared alarms ${relativeAge(phone.lastSharedMillis, now)}` : "hasn't shared alarms yet";
         const parts = [phone.platform === "ios" ? "iPhone" : phone.platform === "android" ? "Android" : null, phone.appVersion ? `app ${phone.appVersion}` : null,
           `id ${phone.shortId}`,
-          !phone.signedIn ? "no longer signed in to this account" : phone.canReceiveMessages ? "can receive changes instantly" : "gets changes on its next sync", shared].filter(Boolean);
+          !phone.signedIn ? "no longer signed in to this account" : phone.canReceiveMessages ? "can receive changes instantly" : phone.platform === "ios" ? "gets changes when Always On Time is open on it" : "gets changes on its next sync", shared].filter(Boolean);
         lines.push(`Phone: ${phone.name} (${parts.join("; ")}).`);
       }
       if (health.state === "healthy") {
@@ -237,20 +243,40 @@ const TOOLS = [
       const silent = missing.filter((device) => canMessage(ctx, device));
       if (silent.length) lines.push(`${names(silent)} didn't answer. Ask the user to open Always On Time, and check its notification and battery settings: ${permissions} and ${battery}`);
       const noToken = missing.filter((device) => !canMessage(ctx, device));
-      if (noToken.length) lines.push(`${names(noToken)} can't receive messages from the assistant yet; changes reach it on its next sync.`);
-      const outcome = received.length ? (missing.length ? "partial" : "received") : silent.length ? "noAnswer" : "unreachable";
+      // An iPhone without a push registration can't answer a message. A copy of its alarms shared
+      // just now proves the same thing: the app is signed in to this account and reaches the server.
+      const [health, times, account] = await Promise.all([checkPhone(ctx, { probe: "never" }), readSnapshotTimes(ctx.db, ctx.uid), accountLabel(ctx)]);
+      const phones = describePhones(ctx, health, times);
+      const sharedAt = (device) => phones.find((phone) => phone.deviceId === device.id)?.lastSharedMillis ?? null;
+      const now = ctx.now();
+      const sharing = noToken.filter((device) => device.platform === "ios" && sharedAt(device) !== null && now - sharedAt(device) <= FRESH_MS);
+      for (const device of sharing) {
+        lines.push(`${deviceName(device)} is connected: it shared its alarms ${relativeAge(sharedAt(device), now)}. It doesn't get instant messages from the assistant yet, so changes apply when Always On Time is open on it.`);
+      }
+      const quietIphones = noToken.filter((device) => device.platform === "ios" && !sharing.includes(device));
+      if (quietIphones.length) lines.push(`${names(quietIphones)} hasn't shared its alarms in the last 10 minutes, so the connection can't be checked. Ask the user to close Always On Time on the iPhone, open it again, then run this test again.`);
+      const otherPhones = noToken.filter((device) => device.platform !== "ios");
+      if (otherPhones.length) lines.push(`${names(otherPhones)} can't receive messages from the assistant yet; changes reach it on its next sync.`);
+      const working = received.length + sharing.length;
+      const outcome = !working ? (silent.length ? "noAnswer" : "unreachable")
+        : received.length === devices.length ? "received" : sharing.length === devices.length ? "sharing" : "partial";
       ctx.count(`setupTests.${outcome}`);
       trace(ctx, { status: outcome });
-      if (received.length && !ctx.grant.setupConfirmedAt) {
+      if (working && !ctx.grant.setupConfirmedAt) {
         await ctx.confirmSetup();
         lines.push("Setup is confirmed.");
       }
       return result(lines.join("\n"), {
         outcome,
         received: received.map(deviceName),
+        sharing: sharing.map(deviceName),
         noAnswer: silent.map(deviceName),
         cannotReceive: noToken.map(deviceName),
-        links: missing.length ? { permissions, battery } : {},
+        setupConfirmed: Boolean(ctx.grant.setupConfirmedAt),
+        account: { label: account },
+        connection: describeConnection(ctx, working ? { ...health, state: "healthy", answered: received.length ? true : health.answered } : health),
+        phones,
+        links: silent.length ? { permissions, battery } : {},
       });
     },
   },
